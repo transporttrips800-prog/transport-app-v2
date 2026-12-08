@@ -1,0 +1,22 @@
+{
+  "name": "transport-app-v2",
+  "version": "2.0.0",
+  "private": true,
+  "type": "module",
+  "description": "منصة رحلات الشاحنات — Cloudflare Workers + D1 + واجهة عربية",
+  "scripts": {
+    "dev": "wrangler dev",
+    "deploy": "wrangler deploy",
+    "db:create": "wrangler d1 create transport-db",
+    "db:schema": "wrangler d1 execute transport-db --file=db/schema.sql",
+    "db:seed": "wrangler d1 execute transport-db --file=db/seed.sql",
+    "db:schema:remote": "wrangler d1 execute transport-db --remote --file=db/schema.sql",
+    "db:seed:remote": "wrangler d1 execute transport-db --remote --file=db/seed.sql",
+    "import:data": "python scripts/import_clean_db.py",
+    "check:js": "node scripts/check-js.mjs",
+    "check": "node scripts/check-js.mjs"
+  },
+  "devDependencies": {
+    "wrangler": "^4.0.0"
+  }
+}
