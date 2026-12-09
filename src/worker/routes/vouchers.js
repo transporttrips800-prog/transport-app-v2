@@ -5,7 +5,14 @@ import { audit } from "../lib/audit.js";
 import { dateStr, integerValue, numberValue, str } from "../lib/validate.js";
 
 async function getVoucher(env, voucherNo) {
-  const voucher = await first(env, "SELECT * FROM vouchers WHERE voucher_no = ?", voucherNo);
+  const voucher = await first(
+    env,
+    `SELECT v.*, d.name AS driver_name, d.phone AS driver_phone
+       FROM vouchers v
+       LEFT JOIN drivers d ON d.id = v.driver_id
+      WHERE v.voucher_no = ?`,
+    voucherNo
+  );
   if (!voucher) throw new HttpError(404, "سند الحافز غير موجود.", "not_found");
   const trips = await all(
     env,

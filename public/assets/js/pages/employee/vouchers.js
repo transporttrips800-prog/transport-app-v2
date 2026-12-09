@@ -1,7 +1,9 @@
 import { api } from "../../core/api.js";
 import { badge, date, esc, money, number, today } from "../../core/format.js";
+import { openPrint } from "../../core/print.js";
 import { hasPerm, loadRefs, state } from "../../core/state.js";
 import { emptyState, field, formToObject, loadingBlock, openModal, setBusy, toast } from "../../core/ui.js";
+import { openWhatsApp } from "../../core/wa.js";
 
 let filters = { q: "", status: "", from: "", to: "" };
 
@@ -70,8 +72,17 @@ async function showVoucher(voucherNo) {
       <div class="table-wrap"><table><thead><tr><th>#</th><th>التاريخ</th><th>المسار</th><th>الشاحنة</th><th>الحافز</th></tr></thead><tbody>
         ${(data.trips || []).map((t) => `<tr><td class="num">${esc(t.trip_no)}</td><td>${date(t.date)}</td><td>${esc(t.from_place)} ← ${esc(t.to_place)}</td><td>${esc(t.truck_plate || "—")}</td><td class="num">${money(t.voucher_incentive)}</td></tr>`).join("") || `<tr><td colspan="5">${emptyState("لا توجد رحلات")}</td></tr>`}
       </tbody></table></div>`,
-      footer: `<button class="btn btn-ghost" type="button" data-close>إغلاق</button>`,
-      onMount: ({ wrap, close }) => wrap.querySelector("[data-close]")?.addEventListener("click", close),
+      footer: `<button class="btn btn-ghost" type="button" data-print>طباعة</button>
+        <button class="btn btn-success" type="button" data-wa>واتساب</button>
+        <button class="btn btn-ghost" type="button" data-close>إغلاق</button>`,
+      onMount: ({ wrap, close }) => {
+        wrap.querySelector("[data-close]")?.addEventListener("click", close);
+        wrap.querySelector("[data-print]")?.addEventListener("click", () => openPrint("voucher", v.voucher_no));
+        wrap.querySelector("[data-wa]")?.addEventListener("click", () => {
+          const driverPhone = state.refs?.drivers?.find((driver) => Number(driver.id) === Number(v.driver_id))?.phone || "";
+          openWhatsApp({ type: "voucher", ref: v.voucher_no, phone: driverPhone, title: `إرسال واتساب — السند ${v.voucher_no}` });
+        });
+      },
     });
   } catch (error) {
     toast(error.message, "error");

@@ -11,6 +11,7 @@ import { renderOrders } from "./pages/employee/orders.js";
 import { renderReceipts } from "./pages/employee/receipts.js";
 import { renderVouchers } from "./pages/employee/vouchers.js";
 import { renderReports } from "./pages/employee/reports.js";
+import { renderStatements } from "./pages/employee/statements.js";
 import { renderProfile } from "./pages/employee/profile.js";
 
 import { renderAdminDashboard } from "./pages/admin/dashboard.js";
@@ -20,6 +21,7 @@ import { renderCounters } from "./pages/admin/counters.js";
 import { renderAudit } from "./pages/admin/audit.js";
 import { renderIntegrity } from "./pages/admin/integrity.js";
 import { renderBackup } from "./pages/admin/backup.js";
+import { renderWaTemplates } from "./pages/admin/whatsapp.js";
 
 const isAdminApp = document.body.dataset.app === "admin";
 let loginShown = false;
@@ -32,6 +34,7 @@ const employeeRoutes = [
   { path: "/receipts", title: "سندات الاستلام", subtitle: "تسجيل مبالغ التوريد", render: renderReceipts },
   { path: "/vouchers", title: "سندات الحوافز", subtitle: "تجميع وصرف الحوافز", render: renderVouchers },
   { path: "/reports", title: "التقارير", subtitle: "ملخص مالي وتشغيلي", render: renderReports },
+  { path: "/statements", title: "كشوف العملاء", subtitle: "التوريد والاستلام والرصيد المستحق", render: renderStatements },
   { path: "/profile", title: "الحساب", subtitle: "بيانات المستخدم والأمان", render: renderProfile },
 ];
 
@@ -43,6 +46,7 @@ const adminRoutes = [
   { path: "/audit", title: "سجل التدقيق", subtitle: "العمليات الإدارية والمالية", render: renderAudit },
   { path: "/integrity", title: "سلامة البيانات", subtitle: "فحص التكرار والربط", render: renderIntegrity },
   { path: "/backup", title: "النسخ الاحتياطي", subtitle: "تصدير البيانات", render: renderBackup },
+  { path: "/whatsapp", title: "قوالب واتساب", subtitle: "نصوص رسائل المستندات", render: renderWaTemplates },
   { path: "/profile", title: "الحساب", subtitle: "بيانات المستخدم والأمان", render: renderProfile },
 ];
 

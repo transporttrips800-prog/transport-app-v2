@@ -1,5 +1,6 @@
 import { api } from "../../core/api.js";
 import { badge, date, esc, money, today } from "../../core/format.js";
+import { openPrint } from "../../core/print.js";
 import { hasPerm, loadRefs, state } from "../../core/state.js";
 import {
   confirmDialog,
@@ -11,6 +12,7 @@ import {
   setBusy,
   toast,
 } from "../../core/ui.js";
+import { openWhatsApp } from "../../core/wa.js";
 
 let filters = {
   q: "",
@@ -183,8 +185,17 @@ async function showTrip(id) {
         <div class="table-wrap"><table><thead><tr><th>الفئة</th><th>المبلغ</th><th>طريقة الدفع</th><th>ملاحظات</th></tr></thead><tbody>
         ${expenses.map((e) => `<tr><td>${esc(e.category || "—")}</td><td class="num">${money(e.amount)}</td><td>${esc(e.payment_method || "—")}</td><td>${esc(e.notes || "—")}</td></tr>`).join("")}
         </tbody></table></div>` : ""}`,
-      footer: `<button class="btn btn-ghost" type="button" data-close>إغلاق</button>`,
-      onMount: ({ wrap, close }) => wrap.querySelector("[data-close]")?.addEventListener("click", close),
+      footer: `<button class="btn btn-ghost" type="button" data-print>طباعة</button>
+        <button class="btn btn-success" type="button" data-wa>واتساب</button>
+        <button class="btn btn-ghost" type="button" data-close>إغلاق</button>`,
+      onMount: ({ wrap, close }) => {
+        wrap.querySelector("[data-close]")?.addEventListener("click", close);
+        wrap.querySelector("[data-print]")?.addEventListener("click", () => openPrint("trip", t.id));
+        wrap.querySelector("[data-wa]")?.addEventListener("click", () => {
+          const driverPhone = state.refs?.drivers?.find((driver) => Number(driver.id) === Number(t.driver_id))?.phone || "";
+          openWhatsApp({ type: "trip", ref: t.id, phone: driverPhone, title: `إرسال واتساب — الرحلة #${t.trip_no}` });
+        });
+      },
     });
   } catch (error) {
     toast(error.message, "error");

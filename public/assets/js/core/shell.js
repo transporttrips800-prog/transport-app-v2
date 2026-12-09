@@ -11,6 +11,7 @@ const employeeNav = [
   { path: "/vouchers", label: "سندات الحوافز", icon: "💸" },
   { section: "المتابعة" },
   { path: "/reports", label: "التقارير", icon: "📊" },
+  { path: "/statements", label: "كشوف العملاء", icon: "📑" },
   { path: "/profile", label: "الحساب", icon: "👤" },
 ];
 
@@ -24,6 +25,7 @@ const adminNav = [
   { path: "/audit", label: "سجل التدقيق", icon: "🛡️" },
   { path: "/integrity", label: "سلامة البيانات", icon: "🧪" },
   { path: "/backup", label: "النسخ الاحتياطي", icon: "💾" },
+  { path: "/whatsapp", label: "قوالب واتساب", icon: "💬" },
   { section: "الحساب" },
   { path: "/profile", label: "الحساب", icon: "👤" },
 ];

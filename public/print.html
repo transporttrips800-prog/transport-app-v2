@@ -1,0 +1,33 @@
+<!doctype html>
+<html lang="ar" dir="rtl" data-theme="light">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>طباعة المستند</title>
+  <link rel="stylesheet" href="./assets/css/print.css">
+</head>
+<body>
+  <div class="print-toolbar no-print">
+    <div class="toolbar-brand">
+      <div class="toolbar-mark">ر</div>
+      <div>
+        <strong id="toolbar-title">طباعة المستند</strong>
+        <small id="toolbar-status">جارٍ تحميل البيانات...</small>
+      </div>
+    </div>
+    <div class="toolbar-actions">
+      <button class="btn btn-primary" type="button" id="do-print">طباعة</button>
+      <button class="btn btn-ghost" type="button" id="do-close">إغلاق</button>
+    </div>
+  </div>
+  <main id="print-root">
+    <div class="print-page">
+      <div class="print-loading">
+        <span class="spinner"></span>
+        <p>جارٍ تحضير المستند...</p>
+      </div>
+    </div>
+  </main>
+  <script type="module" src="./assets/js/print.js"></script>
+</body>
+</html>

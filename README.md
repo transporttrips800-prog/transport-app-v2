@@ -21,19 +21,21 @@ app-v2/
 ├─ public/                     # الواجهة الثابتة
 │  ├─ index.html               # بوابة الموظفين
 │  ├─ admin.html               # لوحة التحكم
+│  ├─ print.html               # صفحة الطباعة المستقلة
 │  └─ assets/
-│     ├─ css/                  # base / app / admin
+│     ├─ css/                  # base / app / admin / print
 │     └─ js/
 │        ├─ app.js             # نقطة التشغيل
-│        ├─ core/              # api / auth / router / shell / state / ui / format
+│        ├─ print.js           # عرض وطباعة المستندات
+│        ├─ core/              # api / auth / router / shell / state / ui / format / print / wa
 │        └─ pages/
-│           ├─ employee/       # dashboard / trips / orders / receipts / vouchers / reports / profile
-│           └─ admin/          # dashboard / users / settings / counters / audit / integrity / backup
+│           ├─ employee/       # dashboard / trips / orders / receipts / vouchers / reports / statements / profile
+│           └─ admin/          # dashboard / users / settings / counters / audit / integrity / backup / whatsapp
 ├─ src/worker/
 │  ├─ index.js                 # Worker entrypoint
 │  ├─ router.js
-│  ├─ lib/                     # db / auth / http / audit / trips / validate
-│  └─ routes/                  # auth / dashboard / refs / trips / orders / receipts / vouchers / reports / admin
+│  ├─ lib/                     # db / auth / http / audit / trips / statements / validate
+│  └─ routes/                  # auth / dashboard / refs / trips / orders / receipts / vouchers / reports / customers / wa / admin
 ├─ db/
 │  ├─ schema.sql               # مخطط D1
 │  └─ seed.sql                 # يولد من بيانات التصدير (غير مرفوع إلى Git)
@@ -122,6 +124,9 @@ npx wrangler deploy
 - سندات الاستلام: عرض وإنشاء.
 - سندات الحوافز: عرض، إنشاء، صرف.
 - التقارير: ملخص فترة وأداء السائقين.
+- كشوف العملاء: حركة التوريد والاستلام والرصيد، مع فلترة زمنية.
+- الطباعة: صفحة مستقلة لطباعة الرحلة، إذن التوريد، سند الاستلام، سند الحافز، وكشف العميل.
+- واتساب: قوالب قابلة للتعديل من لوحة التحكم، معاينة، وفتح محادثة `wa.me` برقم محلي أو دولي.
 - إدارة المستخدمين والإعدادات والعدادات.
 - سجل التدقيق، فحص السلامة، إعادة بناء العدادات، تصدير نسخة JSON كاملة.
 
@@ -129,8 +134,6 @@ npx wrangler deploy
 
 - مطابقة أدق لقواعد العمولة والخصومات والأذون في النظام القديم.
 - استيراد/إدارة تفاصيل المصروفات من الواجهة.
-- الطباعة والمستندات وWhatsApp.
-- كشوف العملاء والأرصدة والافتتاحيات.
 - إدارة الزيت والعدادات والتعيينات.
 - اختبارات آلية موسعة، ثم النشر الفعلي والتحقق من الرابط الحي.
 

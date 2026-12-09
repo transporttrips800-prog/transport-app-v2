@@ -8,6 +8,8 @@ import ordersRoutes from "./routes/orders.js";
 import receiptsRoutes from "./routes/receipts.js";
 import vouchersRoutes from "./routes/vouchers.js";
 import reportsRoutes from "./routes/reports.js";
+import customersRoutes from "./routes/customers.js";
+import waRoutes from "./routes/wa.js";
 import adminRoutes from "./routes/admin.js";
 
 const router = new Router();
@@ -20,6 +22,8 @@ ordersRoutes(router);
 receiptsRoutes(router);
 vouchersRoutes(router);
 reportsRoutes(router);
+customersRoutes(router);
+waRoutes(router);
 adminRoutes(router);
 
 export default {
