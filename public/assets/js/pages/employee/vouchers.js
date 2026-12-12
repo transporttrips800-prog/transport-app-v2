@@ -1,6 +1,7 @@
 import { api } from "../../core/api.js";
 import { badge, date, esc, money, number, today } from "../../core/format.js";
 import { openPrint } from "../../core/print.js";
+import { actionMenu, rowViewButton } from "../../core/actions.js";
 import { hasPerm, loadRefs, state } from "../../core/state.js";
 import { emptyState, field, formToObject, loadingBlock, openModal, setBusy, toast } from "../../core/ui.js";
 import { openWhatsApp } from "../../core/wa.js";
@@ -26,10 +27,12 @@ function voucherRow(v) {
     <td class="money num">${money(v.total)}</td>
     <td>${badge(v.status)}</td>
     <td>${esc(v.accountant || "—")}</td>
-    <td><div class="actions">
-      <button class="btn btn-ghost btn-sm" type="button" data-action="view" data-no="${esc(v.voucher_no)}">عرض</button>
-      ${hasPerm("voucherPay") && v.status !== "تم الصرف" ? `<button class="btn btn-success btn-sm" type="button" data-action="pay" data-no="${esc(v.voucher_no)}">صرف</button>` : ""}
-    </div></td>
+    <td><div class="actions">${rowViewButton(`data-action="view" data-no="${esc(v.voucher_no)}"`, `عرض تفاصيل السند ${v.voucher_no}`)}${actionMenu([
+      { label: "عرض السند", action: "view", data: { no: v.voucher_no }, icon: "👁️" },
+      hasPerm("voucherPay") && v.status !== "تم الصرف" ? { label: "صرف السند", action: "pay", data: { no: v.voucher_no }, icon: "💵" } : null,
+      { label: "طباعة السند", action: "print", data: { no: v.voucher_no }, icon: "🖨️" },
+      { label: "إرسال واتساب", action: "wa", data: { no: v.voucher_no }, icon: "💬" },
+    ], { label: `إجراءات السند ${v.voucher_no}` })}</div></td>
   </tr>`;
 }
 
@@ -246,6 +249,8 @@ export async function renderVouchers() {
     if (!button) return;
     if (button.dataset.action === "view") showVoucher(button.dataset.no);
     if (button.dataset.action === "pay") openPayVoucher(button.dataset.no);
+    if (button.dataset.action === "print") openPrint("voucher", button.dataset.no);
+    if (button.dataset.action === "wa") openWhatsApp({ type: "voucher", ref: button.dataset.no });
   });
   await loadVouchers();
 }

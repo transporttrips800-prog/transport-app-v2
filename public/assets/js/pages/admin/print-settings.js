@@ -1,0 +1,194 @@
+import { api } from "../../core/api.js";
+import { esc } from "../../core/format.js";
+import { loadingBlock, setBusy, toast } from "../../core/ui.js";
+
+const DOCS = [
+  ["trips", "قائمة الرحلات", true],
+  ["report", "التقرير التحليلي", true],
+  ["orders", "قائمة أذون التوريد", true],
+  ["receipts", "قائمة سندات الاستلام", false],
+  ["vouchers", "قائمة سندات الحوافز", true],
+  ["assignments", "قائمة التسكين", true],
+  ["oil", "سجل غيار الزيت", true],
+  ["oilAll", "كشف حالة زيوت الشاحنات", true],
+  ["expenses", "قائمة المصروفات", true],
+  ["received", "كشف المستلم", false],
+  ["incentive", "كشف الحوافز", true],
+  ["statement", "كشف حساب عميل", true],
+  ["order", "إذن توريد (مستند)", false],
+  ["receipt", "سند استلام (مستند)", false],
+  ["voucher", "سند حافز (مستند)", false],
+];
+
+const COLUMN_LABELS = {
+  no: "الرقم",
+  date: "التاريخ",
+  driver: "السائق",
+  plate: "الشاحنة",
+  route: "المسار",
+  client: "العميل",
+  amount: "المبلغ",
+  expense: "المصروفات",
+  supply: "التوريد",
+  incType: "نوع الحافز",
+  incValue: "قيمة الحافز",
+  net: "الصافي",
+  supplyStatus: "حالة التوريد",
+  notes: "ملاحظات",
+  accountant: "المحاسب",
+  trips: "الرحلات",
+  total: "الإجمالي",
+  status: "الحالة",
+  receipt: "سند الاستلام",
+  orderNo: "رقم الإذن",
+  fee: "اتعاب المكتب",
+  method: "طريقة الدفع",
+  receiver: "المستلم",
+  from: "من",
+  to: "إلى",
+  odo: "العداد",
+  next: "القراءة القادمة",
+  oilType: "نوع الزيت",
+  workshop: "الورشة",
+  cost: "التكلفة",
+  lastDate: "آخر غيار",
+  lastOdo: "آخر قراءة",
+  interval: "الفاصل",
+  current: "الحالي",
+  remain: "المتبقي",
+  category: "الفئة",
+  scope: "النطاق",
+  trip: "الرحلة",
+  deduct: "يخصم من العميل",
+  affects: "يؤثر على الحافز",
+  ref: "المرجع",
+  desc: "البيان",
+  debit: "مدين",
+  credit: "دائن",
+  remaining: "المتبقي",
+  balance: "الرصيد",
+  incValue: "الحافز",
+};
+
+function docCard(key, label, withColumns, config) {
+  const cfg = config || {};
+  const columns = cfg.columns?.main || {};
+  return `<div class="card print-config" data-doc="${esc(key)}">
+    <div class="card-head"><h3 class="card-title">${esc(label)}</h3><span class="badge info">${esc(key)}</span></div>
+    <div class="card-body">
+      <div class="field-row-3">
+        <div class="field"><label>الاتجاه</label><select data-p="orientation">
+          <option value="portrait" ${cfg.orientation === "portrait" ? "selected" : ""}>طولي</option>
+          <option value="landscape" ${cfg.orientation === "landscape" ? "selected" : ""}>عرضي</option>
+        </select></div>
+        <div class="field"><label>حجم الورق</label><select data-p="pageSize">
+          ${["A4", "A3", "Letter"].map((s) => `<option value="${s}" ${cfg.pageSize === s ? "selected" : ""}>${s}</option>`).join("")}
+        </select></div>
+        <div class="field"><label>مقياس الصفحة %</label><input type="number" min="40" max="150" step="5" data-p="pageScale" value="${esc(cfg.pageScale ?? 100)}"></div>
+      </div>
+      <div class="field-row-3">
+        <div class="field"><label>حجم الخط (px)</label><input type="number" min="7" max="20" step="0.5" data-p="fontSize" value="${esc(cfg.fontSize ?? 8)}"></div>
+        <div class="field"><label>الهوامش (mm)</label><input type="number" min="0" max="30" step="1" data-p="margin" value="${esc(cfg.margin ?? 5)}"></div>
+        <div class="field"><label>الأعمدة</label><span class="help-text">${withColumns ? "اختر الأعمدة الظاهرة" : "النموذج مستند جاهز"}</span></div>
+      </div>
+      ${withColumns && Object.keys(columns).length ? `<div class="grid-3" style="margin-top:6px">
+        ${Object.entries(columns).map(([col, visible]) => `<label style="display:flex;align-items:center;gap:7px;font-size:.82rem">
+          <input type="checkbox" data-col="${esc(col)}" ${visible ? "checked" : ""} style="width:auto">
+          <span>${esc(COLUMN_LABELS[col] || col)}</span>
+        </label>`).join("")}
+      </div>` : ""}
+    </div>
+  </div>`;
+}
+
+export async function renderPrintSettings() {
+  const outlet = document.getElementById("page-outlet");
+  outlet.innerHTML = loadingBlock();
+  const data = await api.get("/api/admin/settings");
+  const settings = Object.fromEntries((data.settings || []).map((row) => [row.key, row.value]));
+  let printConfig = {};
+  try { printConfig = JSON.parse(settings["إعدادات_الطباعة"] || "{}"); } catch { printConfig = {}; }
+  outlet.innerHTML = `<div class="page-head">
+    <div><h3>إعدادات الطباعة</h3><p>اتجاه الورق والمقياس وحجم الخط والأعمدة لكل نموذج مطبوع.</p></div>
+    <div class="pill-row">
+      <button class="btn btn-ghost btn-sm" type="button" id="preview-sample">معاينة نموذج</button>
+      <button class="btn btn-primary" type="button" id="save-print-settings">حفظ إعدادات الطباعة</button>
+    </div>
+  </div>
+  <div class="alert info">اضغط «معاينة نموذج» لفتح قائمة الرحلات بالتنسيق الحالي. تُطبّق الإعدادات عند الطباعة وعند فتح المستند.</div>
+  <div class="grid-2">${DOCS.map(([key, label, withColumns]) => docCard(key, label, withColumns, printConfig[key])).join("")}</div>
+  <div class="card"><div class="card-head"><h3 class="card-title">إعدادات التقارير التفصيلية</h3></div><div class="card-body">
+    <div class="field-row-3">
+      ${["showSummary", "showAging", "showCompare", "showSupplyRec", "showSignatures", "zebra", "repeatHeader"].map((key) => `<label style="display:flex;align-items:center;gap:7px;font-size:.84rem">
+        <input type="checkbox" data-report-key="${key}" ${reportValue(settings["إعدادات_التقارير"], key) ? "checked" : ""} style="width:auto">
+        <span>${esc(reportLabel(key))}</span>
+      </label>`).join("")}
+    </div>
+    <div class="field" style="margin-top:10px;max-width:260px"><label>حجم خط التقرير</label><input type="number" min="7" max="16" step="0.5" id="report-font-size" value="${esc(reportValue(settings["إعدادات_التقارير"], "fontSize", 8))}"></div>
+  </div></div>`;
+  outlet.querySelector("#save-print-settings").addEventListener("click", async (event) => {
+    const button = event.currentTarget;
+    setBusy(button, true, "جارٍ الحفظ...");
+    try {
+      const next = { ...printConfig };
+      outlet.querySelectorAll(".print-config").forEach((card) => {
+        const key = card.dataset.doc;
+        const current = next[key] || {};
+        const cfg = { ...current, columns: { ...(current.columns || {}) } };
+        card.querySelectorAll("[data-p]").forEach((input) => {
+          const prop = input.dataset.p;
+          cfg[prop] = ["fontSize", "pageScale", "margin"].includes(prop) ? Number(input.value) : input.value;
+        });
+        const cols = card.querySelectorAll("[data-col]");
+        if (cols.length) {
+          cfg.columns = cfg.columns || {};
+          cfg.columns.main = { ...(current.columns?.main || {}) };
+          cols.forEach((input) => { cfg.columns.main[input.dataset.col] = input.checked; });
+        }
+        next[key] = cfg;
+      });
+      let reportSettings = {};
+      try { reportSettings = JSON.parse(settings["إعدادات_التقارير"] || "{}"); } catch { reportSettings = {}; }
+      outlet.querySelectorAll("[data-report-key]").forEach((input) => {
+        reportSettings[input.dataset.reportKey] = input.checked;
+      });
+      reportSettings.fontSize = Number(outlet.querySelector("#report-font-size").value || 8);
+      await api.put("/api/admin/settings", {
+        settings: {
+          "إعدادات_الطباعة": JSON.stringify(next),
+          "إعدادات_التقارير": JSON.stringify(reportSettings),
+        },
+      });
+      printConfig = next;
+      toast("تم حفظ إعدادات الطباعة.", "success");
+      setBusy(button, false);
+    } catch (error) {
+      toast(error.message, "error");
+      setBusy(button, false);
+    }
+  });
+  outlet.querySelector("#preview-sample").addEventListener("click", () => {
+    window.open("./print.html?type=trips&auto=0", "_blank");
+  });
+}
+
+function reportValue(raw, key, fallback = false) {
+  try {
+    const obj = JSON.parse(raw || "{}");
+    return obj[key] ?? fallback;
+  } catch {
+    return fallback;
+  }
+}
+
+function reportLabel(key) {
+  return {
+    showSummary: "ملخص التقرير",
+    showAging: "أعمار المبالغ",
+    showCompare: "مقارنة بالفترة السابقة",
+    showSupplyRec: "توريد التحصيل",
+    showSignatures: "التوقيعات",
+    zebra: "تظليل الصفوف",
+    repeatHeader: "تكرار الترويسة",
+  }[key] || key;
+}

@@ -1,6 +1,7 @@
 import { api } from "../../core/api.js";
 import { badge, date, esc, money, number, today } from "../../core/format.js";
 import { openPrint } from "../../core/print.js";
+import { actionMenu, rowViewButton } from "../../core/actions.js";
 import { hasPerm, loadRefs, state } from "../../core/state.js";
 import { confirmDialog, emptyState, field, formToObject, loadingBlock, openModal, setBusy, toast } from "../../core/ui.js";
 import { openWhatsApp } from "../../core/wa.js";
@@ -26,10 +27,10 @@ function orderRow(order) {
     <td class="money num">${money(order.total)}</td>
     <td>${badge(order.status)}</td>
     <td>${esc(order.notes || "—")}</td>
-    <td><div class="actions">
-      <button class="btn btn-ghost btn-sm" type="button" data-action="view" data-no="${esc(order.order_no)}">عرض</button>
-      ${hasPerm("orderDelete") && order.status !== "ملغي" ? `<button class="btn btn-ghost btn-sm" type="button" data-action="cancel" data-no="${esc(order.order_no)}">إلغاء</button>` : ""}
-    </div></td>
+    <td><div class="actions">${rowViewButton(`data-action="view" data-no="${esc(order.order_no)}"`, `عرض تفاصيل الإذن ${order.order_no}`)}${actionMenu([
+      { label: "عرض الإذن", action: "view", data: { no: order.order_no }, icon: "👁️" },
+      hasPerm("orderDelete") && order.status !== "ملغي" ? { label: "إلغاء الإذن", action: "cancel", data: { no: order.order_no }, icon: "⊘", danger: true } : null,
+    ], { label: `إجراءات الإذن ${order.order_no}` })}</div></td>
   </tr>`;
 }
 
@@ -66,8 +67,8 @@ async function showOrder(orderNo) {
         <div class="item"><span>ملاحظات</span><strong>${esc(o.notes || "—")}</strong></div>
       </div>
       <div class="section-title" style="margin-top:18px"><h3>رحلات الإذن</h3></div>
-      <div class="table-wrap"><table><thead><tr><th>#</th><th>التاريخ</th><th>المسار</th><th>السائق</th><th>مبلغ التوريد</th></tr></thead><tbody>
-        ${(data.trips || []).map((t) => `<tr><td class="num">${esc(t.trip_no)}</td><td>${date(t.date)}</td><td>${esc(t.from_place)} ← ${esc(t.to_place)}</td><td>${esc(t.driver_name || "—")}</td><td class="num">${money(t.supply_amount)}</td></tr>`).join("") || `<tr><td colspan="5">${emptyState("لا توجد رحلات")}</td></tr>`}
+      <div class="table-wrap"><table><thead><tr><th>#</th><th>التاريخ</th><th>المسار</th><th>السائق</th><th>نوع التوريد</th><th>مبلغ الإذن</th><th>المستلم من الإذن</th><th>المتبقي</th></tr></thead><tbody>
+        ${(data.trips || []).map((t) => `<tr><td class="num">${esc(t.trip_no)}</td><td>${date(t.date)}</td><td>${esc(t.from_place)} ← ${esc(t.to_place)}</td><td>${esc(t.driver_name || "—")}</td><td>${badge(t.supply_mode)}</td><td class="num">${money(t.allocated_amount ?? t.supply_amount)}</td><td class="num">${money(t.received_for_order)}</td><td class="num">${money(t.remaining_for_order)}</td></tr>`).join("") || `<tr><td colspan="8">${emptyState("لا توجد رحلات")}</td></tr>`}
       </tbody></table></div>`,
       footer: `<button class="btn btn-ghost" type="button" data-print>طباعة</button>
         <button class="btn btn-success" type="button" data-wa>واتساب</button>
@@ -106,41 +107,130 @@ async function openOrderForm() {
       ${field("الخصم", `<input name="discount" type="number" min="0" step="0.01" value="0">`)}
     </div>
     ${field("ملاحظات", `<textarea name="notes" maxlength="1000" placeholder="ملاحظات اختيارية"></textarea>`)}
-    <div class="section-title"><h3>اختر الرحلات</h3><span class="muted">الإجمالي المحدد: <strong class="num" id="selected-total">0</strong></span></div>
+    <div class="section-title"><h3>اختر الرحلات ونوع التوريد</h3><span class="muted">المحدد: <strong class="num" id="selected-count">0</strong> رحلة — الإجمالي: <strong class="num" id="selected-total">0</strong></span></div>
     ${candidates.length ? `<div class="table-wrap" style="max-height:420px"><table>
-      <thead><tr><th><input id="select-all" type="checkbox" style="width:auto"></th><th>#</th><th>التاريخ</th><th>المسار</th><th>السائق</th><th>مبلغ التوريد</th></tr></thead>
-      <tbody>${candidates.map((t) => `<tr>
-        <td><input class="trip-check" type="checkbox" name="trip_id" value="${t.id}" data-amount="${Number(t.supply_amount || 0)}" style="width:auto"></td>
+      <thead><tr><th><input id="select-all" type="checkbox" style="width:auto"></th><th>#</th><th>التاريخ</th><th>المسار</th><th>السائق</th><th>المتبقي للتوريد</th><th>نوع التوريد</th><th>مبلغ الإذن</th></tr></thead>
+      <tbody>${candidates.map((t) => {
+        const remaining = Math.max(0, Number(t.remaining_supply ?? t.supply_amount ?? 0));
+        return `<tr class="order-trip-row" data-remaining="${remaining}">
+        <td><input class="trip-check" type="checkbox" value="${t.id}" style="width:auto"></td>
         <td class="num">${esc(t.trip_no)}</td><td>${date(t.date)}</td>
         <td>${esc(t.from_place)} ← ${esc(t.to_place)}</td><td>${esc(t.driver_name || "—")}</td>
-        <td class="num">${money(t.supply_amount)}</td>
-      </tr>`).join("")}</tbody>
-    </table></div>` : `<div class="alert warning">لا توجد رحلات معتمدة وغير مرتبطة بإذن توريد.</div>`}
+        <td class="num">${money(remaining)}</td>
+        <td><select class="trip-mode" disabled style="min-width:92px">
+          <option value="كلي">كلي</option>
+          <option value="جزئي">جزئي</option>
+        </select></td>
+        <td><input class="trip-amount" type="number" min="0.01" max="${remaining}" step="0.01" value="" placeholder="المبلغ" disabled style="min-width:110px"></td>
+      </tr>`;
+      }).join("")}</tbody>
+    </table></div>` : `<div class="alert warning">لا توجد رحلات معتمدة لديها مبالغ متبقية للتوريد.</div>`}
   </form>`;
   const form = body.querySelector("#order-form");
   const submit = wrap.querySelector("button[type=submit]");
   const totalEl = body.querySelector("#selected-total");
+  const countEl = body.querySelector("#selected-count");
   const checks = [...body.querySelectorAll(".trip-check")];
+  const round2 = (value) => Math.round((Number(value) || 0) * 100) / 100;
+  const rowOf = (check) => check.closest(".order-trip-row");
+  const selectedRows = () => checks
+    .filter((check) => check.checked)
+    .map((check) => {
+      const row = rowOf(check);
+      return {
+        check,
+        row,
+        tripId: Number(check.value),
+        remaining: Number(row?.dataset.remaining || 0),
+        mode: row?.querySelector(".trip-mode")?.value || "كلي",
+        amountInput: row?.querySelector(".trip-amount"),
+      };
+    });
   const updateTotal = () => {
-    const total = checks.filter((c) => c.checked).reduce((sum, c) => sum + Number(c.dataset.amount || 0), 0);
+    let total = 0;
+    let count = 0;
+    let invalid = false;
+    for (const item of selectedRows()) {
+      const amount = round2(item.amountInput?.value);
+      count += 1;
+      if (amount <= 0 || amount > item.remaining + 0.009) invalid = true;
+      else total += amount;
+    }
     totalEl.textContent = money(total);
-    submit.disabled = checks.every((c) => !c.checked);
+    countEl.textContent = String(count);
+    submit.disabled = count === 0 || invalid;
   };
-  checks.forEach((c) => c.addEventListener("change", updateTotal));
+  const syncRow = (check) => {
+    const row = rowOf(check);
+    if (!row) return;
+    const mode = row.querySelector(".trip-mode");
+    const input = row.querySelector(".trip-amount");
+    const remaining = Number(row.dataset.remaining || 0);
+    if (mode) mode.disabled = !check.checked;
+    if (input) input.disabled = !check.checked;
+    if (!check.checked) return;
+    if (mode) mode.value = "كلي";
+    if (input) {
+      input.readOnly = true;
+      input.value = String(round2(remaining));
+      input.max = String(remaining);
+    }
+  };
+  checks.forEach((check) => {
+    check.addEventListener("change", () => {
+      syncRow(check);
+      updateTotal();
+    });
+  });
+  body.querySelectorAll(".trip-mode").forEach((select) => {
+    select.addEventListener("change", () => {
+      const row = select.closest(".order-trip-row");
+      const input = row?.querySelector(".trip-amount");
+      const remaining = Number(row?.dataset.remaining || 0);
+      if (!input) return;
+      if (select.value === "كلي") {
+        input.readOnly = true;
+        input.value = String(round2(remaining));
+      } else {
+        input.readOnly = false;
+        if (!input.value || Number(input.value) >= remaining - 0.009) {
+          input.value = String(round2(remaining / 2));
+        }
+        input.focus();
+        input.select?.();
+      }
+      updateTotal();
+    });
+  });
+  body.querySelectorAll(".trip-amount").forEach((input) => input.addEventListener("input", updateTotal));
   body.querySelector("#select-all")?.addEventListener("change", (event) => {
-    checks.forEach((c) => { c.checked = event.target.checked; });
+    checks.forEach((check) => {
+      check.checked = event.target.checked;
+      syncRow(check);
+    });
     updateTotal();
   });
   updateTotal();
 
   form.addEventListener("submit", async (event) => {
     event.preventDefault();
-    const payload = formToObject(form);
-    payload.trip_ids = checks.filter((c) => c.checked).map((c) => Number(c.value));
-    if (!payload.trip_ids.length) {
+    const rows = selectedRows();
+    if (!rows.length) {
       toast("اختر رحلة واحدة على الأقل.", "warning");
       return;
     }
+    const allocations = [];
+    for (const item of rows) {
+      const amount = round2(item.amountInput?.value);
+      if (amount <= 0 || amount > item.remaining + 0.009) {
+        toast(`مبلغ التوريد للرحلة #${item.row?.querySelector("td:nth-child(2)")?.textContent || ""} غير صحيح.`, "warning");
+        return;
+      }
+      allocations.push({ trip_id: item.tripId, amount });
+    }
+    const payload = formToObject(form);
+    payload.trip_ids = allocations.map((item) => item.trip_id);
+    payload.allocations = allocations;
     setBusy(submit, true, "جارٍ الإنشاء...");
     try {
       const result = await api.post("/api/orders", payload);
@@ -166,7 +256,7 @@ export async function renderOrders() {
     <form id="order-filters" class="toolbar"><div class="filters">
       <div class="field grow"><label>بحث</label><input name="q" value="${esc(filters.q)}" placeholder="رقم الإذن، المحاسب..."></div>
       <div class="field"><label>الحالة</label><select name="status">
-        ${["", "مكتمل", "بانتظار الاستلام", "ملغي"].map((v) => `<option value="${esc(v)}" ${filters.status === v ? "selected" : ""}>${v || "الكل"}</option>`).join("")}
+        ${["", "مكتمل", "بانتظار الاستلام", "استلام جزئي", "ملغي"].map((v) => `<option value="${esc(v)}" ${filters.status === v ? "selected" : ""}>${v || "الكل"}</option>`).join("")}
       </select></div>
       <div class="field"><label>من تاريخ</label><input name="from" type="date" value="${esc(filters.from)}"></div>
       <div class="field"><label>إلى تاريخ</label><input name="to" type="date" value="${esc(filters.to)}"></div>

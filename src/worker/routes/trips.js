@@ -38,6 +38,104 @@ async function getTrip(env, id) {
   return trip;
 }
 
+async function supplyDetail(env, trip) {
+  const orders = await all(
+    env,
+    `SELECT ot.order_no, ot.supplied_amount AS allocated_amount, ot.discount AS trip_discount,
+            o.date AS order_date, o.accountant, o.status AS order_status,
+            o.total AS order_total, o.discount AS order_discount, o.notes AS order_notes,
+            COALESCE((
+              SELECT SUM(rt.received_amount)
+                FROM receipt_trips rt
+                JOIN receipts r ON r.receipt_no = rt.receipt_no
+               WHERE rt.trip_id = ot.trip_id AND r.order_no = ot.order_no
+            ), 0) AS received_for_order
+       FROM order_trips ot
+       JOIN orders o ON o.order_no = ot.order_no
+      WHERE ot.trip_id = ?
+      ORDER BY o.date DESC, o.order_no DESC`,
+    trip.id
+  );
+  const receipts = await all(
+    env,
+    `SELECT r.receipt_no, r.order_no, r.date, r.amount, r.office_fee, r.payment_method, r.recipient,
+            r.notes, r.created_by, rt.received_amount
+       FROM receipt_trips rt
+       JOIN receipts r ON r.receipt_no = rt.receipt_no
+      WHERE rt.trip_id = ?
+      ORDER BY r.date, r.receipt_no`,
+    trip.id
+  );
+  const received = receipts.reduce((sum, row) => sum + Number(row.received_amount || 0), 0);
+  const target = Number(trip.supply_amount || 0);
+  const remaining = Math.max(0, target - received);
+  const mappedOrders = orders.map((order) => ({
+    ...order,
+    remaining_for_order: Math.max(0, Number(order.allocated_amount || 0) - Number(order.received_for_order || 0)),
+    supply_mode: Number(order.allocated_amount || 0) + 0.009 >= Number(trip.supply_amount || 0) ? "كلي" : "جزئي",
+  }));
+  return {
+    target,
+    received,
+    remaining,
+    mode: received <= 0 ? "لم يتم" : remaining <= 0.009 ? "كلي" : "جزئي",
+    order: mappedOrders[0] || null,
+    orders: mappedOrders,
+    receipts,
+  };
+}
+
+async function tripDetail(env, id) {
+  const trip = await getTrip(env, id);
+  const [expenses, supply, approvalLog] = await Promise.all([
+    all(env, "SELECT * FROM expenses WHERE trip_id = ? ORDER BY date, id", trip.id),
+    supplyDetail(env, trip),
+    all(env, "SELECT * FROM approval_log WHERE trip_id = ? ORDER BY date DESC, id DESC LIMIT 20", trip.id),
+  ]);
+  return { trip, expenses, supply, approval_log: approvalLog };
+}
+
+async function approveTrip(env, user, current, body = {}) {
+  const merged = { ...toInput(current), ...body };
+  const calc = await calculateTrip(env, merged, true);
+  const approvalDate = nowIso();
+  await run(
+    env,
+    `UPDATE trips SET date = ?, year = ?, driver_id = ?, truck_id = ?, customer_id = ?,
+      from_place = ?, to_place = ?, client_type = ?, amount = ?, net_amount = ?, supply_amount = ?,
+      expenses = ?, incentive_type = ?, incentive_rate = ?, incentive_value = ?,
+      manager_incentive = ?, supervisor_incentive = ?, approval_status = 'معتمد',
+      supply_status = ?, incentive_status = ?, payment_method = ?, driver_received = ?,
+      fixed_rate = ?, fixed_manager_rate = ?, fixed_supervisor_rate = ?, fixed_client_type = ?,
+      notes = ?, approval_date = ?, approved_by = ?, updated_at = ? WHERE id = ?`,
+    calc.date, calc.year, calc.driver_id, calc.truck_id, calc.customer_id,
+    calc.from_place, calc.to_place, calc.client_type, calc.amount, calc.net_amount,
+    calc.supply_amount, calc.expenses, calc.incentive_type, calc.incentive_rate,
+    calc.incentive_value, calc.manager_incentive, calc.supervisor_incentive,
+    calc.supply_status, calc.incentive_status, calc.payment_method, calc.driver_received,
+    calc.fixed_rate, calc.fixed_manager_rate, calc.fixed_supervisor_rate, calc.fixed_client_type,
+    calc.notes, approvalDate, user.name, nowIso(), current.id
+  );
+  await run(
+    env,
+    `INSERT INTO approval_log (trip_id, trip_no, action, incentive, expenses, notes, date, by_user)
+     VALUES (?, ?, 'اعتماد', ?, ?, ?, ?, ?)`,
+    current.id, current.trip_no, calc.incentive_value, calc.expenses,
+    str(body.approval_notes, "ملاحظات الاعتماد", { max: 1000 }), approvalDate.slice(0, 10), user.name
+  );
+  return getTrip(env, current.id);
+}
+
+async function ensureDeletable(env, trip) {
+  if (trip.order_no || trip.receipt_no || trip.voucher_no) {
+    throw new HttpError(409, `الرحلة #${trip.trip_no} مرتبطة بمستندات ولا يمكن حذفها.`, "linked");
+  }
+  const expense = await first(env, "SELECT COUNT(*) AS count FROM expenses WHERE trip_id = ?", trip.id);
+  if (Number(expense?.count || 0) > 0) {
+    throw new HttpError(409, `الرحلة #${trip.trip_no} مرتبطة بمصروفات ولا يمكن حذفها.`, "linked");
+  }
+}
+
 export default function tripsRoutes(router) {
   router.get("/api/trips", async ({ request, env, url }) => {
     await requireUser(env, request);
@@ -62,10 +160,20 @@ export default function tripsRoutes(router) {
       where.push("t.date <= ?");
       params.push(to);
     }
-    const status = url.searchParams.get("status");
+    const status = url.searchParams.get("approval_status") || url.searchParams.get("status");
     if (status) {
       where.push("t.approval_status = ?");
       params.push(status);
+    }
+    const supplyStatus = url.searchParams.get("supply_status");
+    if (supplyStatus) {
+      where.push("t.supply_status = ?");
+      params.push(supplyStatus);
+    }
+    const incentiveStatus = url.searchParams.get("incentive_status");
+    if (incentiveStatus) {
+      where.push("t.incentive_status = ?");
+      params.push(incentiveStatus);
     }
     const driverId = url.searchParams.get("driver_id");
     if (driverId) {
@@ -81,6 +189,11 @@ export default function tripsRoutes(router) {
     if (orderNo) {
       where.push("t.order_no = ?");
       params.push(orderNo);
+    }
+    const ids = String(url.searchParams.get("ids") || "").split(",").map(Number).filter(Boolean);
+    if (ids.length) {
+      where.push(`t.id IN (${ids.map(() => "?").join(",")})`);
+      params.push(...ids);
     }
     const limit = Math.min(500, Math.max(1, Number(url.searchParams.get("limit") || 100)));
     const offset = Math.max(0, Number(url.searchParams.get("offset") || 0));
@@ -106,9 +219,7 @@ export default function tripsRoutes(router) {
 
   router.get("/api/trips/:id", async ({ request, env, params }) => {
     await requireUser(env, request);
-    const trip = await getTrip(env, params.id);
-    const expenses = await all(env, "SELECT * FROM expenses WHERE trip_id = ? ORDER BY date, id", trip.id);
-    return ok({ trip, expenses });
+    return ok(await tripDetail(env, params.id));
   });
 
   router.post("/api/trips", async ({ request, env }) => {
@@ -177,8 +288,10 @@ export default function tripsRoutes(router) {
     const current = await getTrip(env, params.id);
     const body = await readJson(request);
     const merged = { ...toInput(current), ...body };
-    const canApprove = can(permissions, "tripApprove");
-    const calc = await calculateTrip(env, merged, canApprove || current.approval_status === "معتمد");
+    const canApprove = can(permissions, "tripApprove") || current.approval_status === "معتمد";
+    const calc = await calculateTrip(env, merged, canApprove);
+    const supplyStatus = current.receipt_no || current.order_no ? current.supply_status : calc.supply_status;
+    const incentiveStatus = current.voucher_no ? current.incentive_status : calc.incentive_status;
     await run(
       env,
       `UPDATE trips SET date = ?, year = ?, driver_id = ?, truck_id = ?, customer_id = ?,
@@ -194,7 +307,7 @@ export default function tripsRoutes(router) {
       calc.supply_amount, calc.expenses, calc.incentive_type, calc.incentive_rate,
       calc.incentive_value, calc.manager_incentive, calc.supervisor_incentive,
       calc.trip_status, current.approval_status === "معتمد" ? "معتمد" : calc.approval_status,
-      calc.supply_status, calc.incentive_status, calc.payment_method, calc.driver_received,
+      supplyStatus, incentiveStatus, calc.payment_method, calc.driver_received,
       calc.fixed_rate, calc.fixed_manager_rate, calc.fixed_supervisor_rate,
       calc.fixed_client_type, calc.notes, nowIso(), current.id
     );
@@ -206,21 +319,36 @@ export default function tripsRoutes(router) {
     requireSameOrigin(request);
     const { user } = await requirePermission(env, request, "tripApprove");
     const current = await getTrip(env, params.id);
+    if (current.trip_status === "ملغاة") throw new HttpError(400, "لا يمكن اعتماد رحلة ملغاة.", "validation");
     if (current.approval_status === "معتمد") return ok({ trip: current });
-    const calc = await calculateTrip(env, toInput(current), true);
+    const body = await readJson(request).catch(() => ({}));
+    const trip = await approveTrip(env, user, current, body);
+    await audit(env, user, "رحلة", "اعتماد رحلة", String(current.id), `#${current.trip_no}`);
+    return ok({ trip });
+  });
+
+  router.post("/api/trips/:id/unapprove", async ({ request, env, params }) => {
+    requireSameOrigin(request);
+    const { user } = await requirePermission(env, request, "tripApprove");
+    const current = await getTrip(env, params.id);
+    if (current.order_no || current.receipt_no || current.voucher_no) {
+      throw new HttpError(409, "لا يمكن إلغاء اعتماد رحلة مرتبطة بمستندات.", "linked");
+    }
     await run(
       env,
-      `UPDATE trips SET approval_status = 'معتمد', approval_date = ?, approved_by = ?,
-        incentive_type = ?, incentive_rate = ?, incentive_value = ?, manager_incentive = ?,
-        supervisor_incentive = ?, net_amount = ?, incentive_status = ?, fixed_rate = ?,
-        fixed_manager_rate = ?, fixed_supervisor_rate = ?, fixed_client_type = ?, updated_at = ?
+      `UPDATE trips SET approval_status = 'بانتظار الاعتماد', approval_date = '', approved_by = '',
+        incentive_value = 0, manager_incentive = 0, supervisor_incentive = 0,
+        incentive_status = 'بانتظار الاعتماد', net_amount = amount - expenses, updated_at = ?
        WHERE id = ?`,
-      nowIso(), user.name, calc.incentive_type, calc.incentive_rate, calc.incentive_value,
-      calc.manager_incentive, calc.supervisor_incentive, calc.net_amount,
-      calc.incentive_status, calc.fixed_rate, calc.fixed_manager_rate,
-      calc.fixed_supervisor_rate, calc.fixed_client_type, nowIso(), current.id
+      nowIso(), current.id
     );
-    await audit(env, user, "رحلة", "اعتماد رحلة", String(current.id), `#${current.trip_no}`);
+    await run(
+      env,
+      `INSERT INTO approval_log (trip_id, trip_no, action, incentive, expenses, notes, date, by_user)
+       VALUES (?, ?, 'إلغاء اعتماد', 0, ?, '', ?, ?)`,
+      current.id, current.trip_no, current.expenses, nowIso().slice(0, 10), user.name
+    );
+    await audit(env, user, "رحلة", "إلغاء اعتماد", String(current.id), `#${current.trip_no}`);
     return ok({ trip: await getTrip(env, current.id) });
   });
 
@@ -239,5 +367,60 @@ export default function tripsRoutes(router) {
     );
     await audit(env, user, "رحلة", "إلغاء رحلة", String(current.id), `#${current.trip_no} — ${reason}`);
     return ok({ trip: await getTrip(env, current.id) });
+  });
+
+  router.post("/api/trips/bulk/approve", async ({ request, env }) => {
+    requireSameOrigin(request);
+    const { user } = await requirePermission(env, request, "tripApprove");
+    const body = await readJson(request);
+    const ids = Array.isArray(body.ids) ? [...new Set(body.ids.map(Number).filter(Boolean))] : [];
+    if (!ids.length) throw new HttpError(400, "اختر رحلة واحدة على الأقل.", "validation");
+    const approved = [];
+    const skipped = [];
+    for (const id of ids) {
+      const current = await getTrip(env, id);
+      if (current.trip_status === "ملغاة" || current.approval_status === "معتمد") {
+        skipped.push({ id, trip_no: current.trip_no, reason: current.approval_status === "معتمد" ? "معتمدة" : "ملغاة" });
+        continue;
+      }
+      await approveTrip(env, user, current, {});
+      approved.push(current.trip_no);
+    }
+    await audit(env, user, "رحلة", "اعتماد جماعي", "trips", `${approved.length} رحلة`);
+    return ok({ approved, skipped, count: approved.length });
+  });
+
+  router.post("/api/trips/bulk/delete", async ({ request, env }) => {
+    requireSameOrigin(request);
+    const { user } = await requirePermission(env, request, "tripDelete");
+    const body = await readJson(request);
+    const ids = Array.isArray(body.ids) ? [...new Set(body.ids.map(Number).filter(Boolean))] : [];
+    if (!ids.length) throw new HttpError(400, "اختر رحلة واحدة على الأقل.", "validation");
+    const deleted = [];
+    const skipped = [];
+    for (const id of ids) {
+      const trip = await getTrip(env, id);
+      try {
+        await ensureDeletable(env, trip);
+        await run(env, "DELETE FROM approval_log WHERE trip_id = ?", id);
+        await run(env, "DELETE FROM trips WHERE id = ?", id);
+        deleted.push(trip.trip_no);
+      } catch (error) {
+        skipped.push({ id, trip_no: trip.trip_no, reason: error.message });
+      }
+    }
+    await audit(env, user, "رحلة", "حذف جماعي", "trips", `${deleted.length} رحلة`);
+    return ok({ deleted, skipped, count: deleted.length });
+  });
+
+  router.delete("/api/trips/:id", async ({ request, env, params }) => {
+    requireSameOrigin(request);
+    const { user } = await requirePermission(env, request, "tripDelete");
+    const current = await getTrip(env, params.id);
+    await ensureDeletable(env, current);
+    await run(env, "DELETE FROM approval_log WHERE trip_id = ?", current.id);
+    await run(env, "DELETE FROM trips WHERE id = ?", current.id);
+    await audit(env, user, "رحلة", "حذف رحلة", String(current.id), `#${current.trip_no}`);
+    return ok({ deleted: true });
   });
 }

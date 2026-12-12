@@ -1,6 +1,7 @@
 import { api } from "./api.js";
 import { esc } from "./format.js";
 import { openModal, toast } from "./ui.js";
+import { state } from "./state.js";
 
 const TYPE_LABELS = {
   trip: "رحلة",
@@ -32,6 +33,40 @@ async function loadTemplates() {
 }
 
 export async function openWhatsApp({ type, ref, phone = "", extra = {}, title = "" } = {}) {
+  const employeePortal = document.body.dataset.app !== "admin";
+  if (employeePortal) {
+    const employeePhone = normalizePhone(phone || state.user?.phone || "");
+    if (!employeePhone) {
+      toast("رقم جوالك غير مسجل. راجع الإدارة لتحديث بيانات الحساب.", "warning", 5200);
+      return;
+    }
+    try {
+      const data = await api.post("/api/wa/render", {
+        type,
+        ref,
+        phone: employeePhone,
+        ...extra,
+      });
+      const text = String(data.text || "").trim();
+      if (!text) {
+        toast("قالب واتساب فارغ. راجع الإدارة.", "warning");
+        return;
+      }
+      const number = normalizePhone(data.phone || employeePhone);
+      const url = whatsappUrl(number, text);
+      if (!url) {
+        toast("تعذر تجهيز رابط واتساب.", "error");
+        return;
+      }
+      window.open(url, "_blank", "noopener");
+      api.post("/api/wa/log", { type, ref, phone: number }).catch(() => {});
+      toast(`تم فتح واتساب وإرسال ${TYPE_LABELS[type] || "الرسالة"} مباشرة.`, "success");
+    } catch (error) {
+      toast(error.message, "error");
+    }
+    return;
+  }
+
   let templates;
   try {
     templates = (await loadTemplates()).filter((template) => template.type === type);

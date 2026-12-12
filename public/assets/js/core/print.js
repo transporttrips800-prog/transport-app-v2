@@ -11,6 +11,9 @@ export function openPrint(type, ref, extra = {}) {
   const win = window.open(url, "_blank");
   if (!win) {
     window.location.href = url;
+    return url;
   }
+  // Show the preview tab directly; printing starts from the preview's print button.
+  try { win.focus(); } catch {}
   return url;
 }

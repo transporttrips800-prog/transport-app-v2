@@ -6,7 +6,7 @@ const type = String(params.get("type") || "trip");
 const ref = String(params.get("ref") || "");
 const from = String(params.get("from") || "");
 const to = String(params.get("to") || "");
-const autoPrint = params.get("auto") !== "0";
+const autoPrint = params.get("auto") === "1";
 
 const root = document.getElementById("print-root");
 const statusEl = document.getElementById("toolbar-status");
@@ -16,6 +16,12 @@ let settings = {};
 let currency = "ر.س";
 let company = "رحلات الشاحنات";
 let companyEn = "";
+let companyLogo = "";
+let companyCopyright = "";
+let companyPhone = "";
+let companyAddress = "";
+let printConfig = {};
+let reportConfig = {};
 let printTitle = "طباعة المستند";
 
 function setStatus(text) {
@@ -27,20 +33,21 @@ function amount(value) {
 }
 
 function docHeader(title, subtitle = "", meta = []) {
-  return `<header class="doc-head">
-    <div class="doc-brand">
-      <div class="brand-mark">ر</div>
-      <div>
-        <h1>${esc(company)}</h1>
-        <p>${esc(companyEn || "Transport Trips")}</p>
-      </div>
+  const dateMeta = (meta || []).find((item) => item.label === "التاريخ");
+  const otherMeta = (meta || []).filter((item) => item.label !== "التاريخ");
+  return `<div class="doc-head">
+    <div class="head">
+      <div class="hcol r">${esc(company)}${companyPhone ? `<div style="font-size:9.5px;font-weight:400;color:#556">${esc(companyPhone)}</div>` : ""}</div>
+      <div class="hcol c">${companyLogo ? `<img src="${esc(companyLogo)}" alt="${esc(company)}">` : ""}</div>
+      <div class="hcol l">${esc(companyEn || "")}${companyAddress ? `<div style="font-size:9.5px;font-weight:400;color:#667">${esc(companyAddress)}</div>` : ""}</div>
     </div>
-    <div class="doc-title">
-      <h2>${esc(title)}</h2>
-      ${subtitle ? `<p>${esc(subtitle)}</p>` : ""}
-      ${meta.length ? `<p>${meta.map((item) => `${esc(item.label)}: <strong class="num">${esc(item.value || "—")}</strong>`).join(" · ")}</p>` : ""}
+    <div class="docbar">
+      <div class="db-right">${subtitle ? `<span class="db-lbl">${esc(subtitle)}</span>` : ""}</div>
+      <div class="db-center"><span class="doc-title">${esc(title)}</span></div>
+      <div class="db-left">${dateMeta ? `<div class="db-date">التاريخ: ${esc(dateMeta.value || "—")}</div>` : ""}</div>
     </div>
-  </header>`;
+    ${otherMeta.length ? `<div class="doc-meta">${otherMeta.map((item) => `${esc(item.label)}: <strong>${esc(item.value || "—")}</strong>`).join(" · ")}</div>` : ""}
+  </div>`;
 }
 
 function infoGrid(items) {
@@ -65,10 +72,70 @@ function table(headers, rows, emptyText = "لا توجد بيانات") {
   return `<table><thead><tr>${head}</tr></thead><tbody>${body}</tbody></table>`;
 }
 
-function totals(rows) {
-  return `<div class="totals">${rows
+const AR_ONES = ["", "واحد", "اثنان", "ثلاثة", "أربعة", "خمسة", "ستة", "سبعة", "ثمانية", "تسعة"];
+const AR_TEENS = ["عشرة", "أحد عشر", "اثنا عشر", "ثلاثة عشر", "أربعة عشر", "خمسة عشر", "ستة عشر", "سبعة عشر", "ثمانية عشر", "تسعة عشر"];
+const AR_TENS = ["", "", "عشرون", "ثلاثون", "أربعون", "خمسون", "ستون", "سبعون", "ثمانون", "تسعون"];
+const AR_HUNDREDS = ["", "مئة", "مئتان", "ثلاثمئة", "أربعمئة", "خمسمئة", "ستمئة", "سبعمئة", "ثمانمئة", "تسعمئة"];
+
+function arThree(value) {
+  const numberValue = Math.abs(Math.trunc(Number(value) || 0));
+  const parts = [];
+  const hundreds = Math.floor(numberValue / 100);
+  const remainder = numberValue % 100;
+  if (hundreds) parts.push(AR_HUNDREDS[hundreds]);
+  if (remainder) {
+    if (remainder < 10) parts.push(AR_ONES[remainder]);
+    else if (remainder < 20) parts.push(AR_TEENS[remainder - 10]);
+    else {
+      const tens = Math.floor(remainder / 10);
+      const ones = remainder % 10;
+      parts.push(ones ? `${AR_ONES[ones]} و${AR_TENS[tens]}` : AR_TENS[tens]);
+    }
+  }
+  return parts.join(" و");
+}
+
+function arGroup(value, one, two, many) {
+  if (!value) return "";
+  if (value === 1) return one;
+  if (value === 2) return two;
+  if (value >= 3 && value <= 10) return `${arThree(value)} ${many}`;
+  return `${arThree(value)} ${one}`;
+}
+
+function arWords(value) {
+  const numberValue = Math.abs(Math.trunc(Number(value) || 0));
+  if (!numberValue) return "صفر";
+  const parts = [];
+  const millions = Math.floor(numberValue / 1000000);
+  const thousands = Math.floor((numberValue % 1000000) / 1000);
+  const remainder = numberValue % 1000;
+  if (millions) parts.push(arGroup(millions, "مليون", "مليونان", "ملايين"));
+  if (thousands) parts.push(arGroup(thousands, "ألف", "ألفان", "آلاف"));
+  if (remainder) parts.push(arThree(remainder));
+  return parts.join(" و");
+}
+
+function tafqit(value) {
+  return `${arWords(value)} ريال`;
+}
+
+function tafqitLine(label, value) {
+  return `<div class="tafqit-line">
+    <span class="tl-lbl">${esc(label)}</span>
+    <b class="tl-amt">${amount(value)}</b>
+    <span class="tl-sep">|</span>
+    <span>فقط وقدره <b class="tl-words">${esc(tafqit(value))}</b> لا غير.</span>
+  </div>`;
+}
+
+function totals(rows, wordsValue = null, wordsLabel = "") {
+  const grand = rows.find((row) => row.grand) || rows[rows.length - 1];
+  const html = `<div class="totals">${rows
     .map((row) => `<div class="row ${row.grand ? "grand" : ""}"><span>${esc(row.label)}</span><strong class="num">${row.html ?? esc(row.value ?? "")}</strong></div>`)
     .join("")}</div>`;
+  if (wordsValue == null) return html;
+  return `${html}${tafqitLine(wordsLabel || grand?.label || "الإجمالي", wordsValue)}`;
 }
 
 function notesBox(text, label = "ملاحظات") {
@@ -87,8 +154,8 @@ function signatures() {
 
 function docFooter() {
   return `<div class="doc-footer">
-    <span>تم إنشاء المستند: ${esc(new Date().toISOString().slice(0, 16).replace("T", " "))}</span>
-    <span>نظام رحلات الشاحنات — نسخة 2</span>
+    <span>${esc(companyCopyright || `جميع الحقوق محفوظة — ${company}`)}</span>
+    <span>${esc(companyAddress || "نظام رحلات الشاحنات — نسخة 2")}</span>
   </div>`;
 }
 
@@ -131,7 +198,7 @@ function renderTrip(data) {
       { label: "قيمة الحافز", value: amount(t.incentive_value) },
       { label: "حافز المشرف", value: amount(t.supervisor_incentive) },
       { label: "حافز المدير", value: amount(t.manager_incentive) },
-    ])}
+    ], t.net_amount, "صافي الرحلة")}
     ${notesBox(t.notes)}
     ${signatures()}
     ${docFooter()}
@@ -149,7 +216,8 @@ function renderOrder(data) {
     { value: `${trip.from_place || "—"} ← ${trip.to_place || "—"}` },
     { value: trip.driver_name || "—" },
     { value: trip.truck_plate || "—" },
-    { value: amount(trip.supply_amount), class: "num" },
+    { value: trip.supply_mode || "—" },
+    { value: amount(trip.allocated_amount ?? trip.supply_amount), class: "num" },
   ]);
   return `<div class="print-page">
     ${docHeader("إذن توريد", `رقم الإذن ${o.order_no}`, [
@@ -172,6 +240,7 @@ function renderOrder(data) {
         { label: "المسار" },
         { label: "السائق" },
         { label: "الشاحنة" },
+        { label: "نوع التوريد" },
         { label: "مبلغ التوريد", class: "num" },
       ],
       rows
@@ -180,7 +249,7 @@ function renderOrder(data) {
       { label: "إجمالي مبلغ التوريد", value: amount(o.total) },
       { label: "الخصم", value: amount(o.discount) },
       { label: "الصافي", value: amount(Number(o.total || 0) - Number(o.discount || 0)), grand: true },
-    ])}
+    ], Math.max(0, Number(o.total || 0) - Number(o.discount || 0)), "إجمالي التوريد")}
     ${notesBox(o.notes)}
     ${signatures()}
     ${docFooter()}
@@ -197,6 +266,7 @@ function renderReceipt(data) {
     { value: trip.date },
     { value: `${trip.from_place || "—"} ← ${trip.to_place || "—"}` },
     { value: trip.driver_name || "—" },
+    { value: amount(trip.order_target ?? trip.supply_amount), class: "num" },
     { value: amount(trip.received_amount), class: "num" },
   ]);
   const tripTotal = trips.reduce((sum, trip) => sum + Number(trip.received_amount || 0), 0);
@@ -220,6 +290,7 @@ function renderReceipt(data) {
         { label: "التاريخ" },
         { label: "المسار" },
         { label: "السائق" },
+        { label: "مبلغ الإذن", class: "num" },
         { label: "المبلغ المستلم", class: "num" },
       ],
       rows
@@ -229,7 +300,7 @@ function renderReceipt(data) {
       { label: "المبلغ المستلم", value: amount(r.amount) },
       { label: "اتعاب المكتب", value: amount(r.office_fee) },
       { label: "الصافي المستلم", value: amount(Number(r.amount || 0) - Number(r.office_fee || 0)), grand: true },
-    ])}
+    ], Math.max(0, Number(r.amount || 0) - Number(r.office_fee || 0)), "صافي المستلم")}
     ${notesBox(r.notes)}
     ${signatures()}
     ${docFooter()}
@@ -274,7 +345,7 @@ function renderVoucher(data) {
       ],
       rows
     )}
-    ${totals([{ label: "إجمالي الحافز", value: amount(v.total), grand: true }])}
+    ${totals([{ label: "إجمالي الحافز", value: amount(v.total), grand: true }], v.total, "إجمالي الحافز")}
     ${notesBox(v.notes)}
     ${signatures()}
     ${docFooter()}
@@ -351,7 +422,7 @@ function renderStatement(data) {
       { label: "إجمالي المستلم", value: amount(summary.total_received) },
       { label: "الخصومات", value: amount(summary.total_discounts) },
       { label: "الرصيد المستحق", value: amount(summary.closing_balance), grand: true },
-    ])}
+    ], summary.closing_balance, "الرصيد المستحق")}
     ${receipts.length ? `<div class="section-title"><h3>سندات الاستلام</h3><small>${number(receipts.length)} سند</small></div>
       ${table(
         [
@@ -382,6 +453,457 @@ function renderStatement(data) {
   </div>`;
 }
 
+function visibleHeaders(configKey, headers) {
+  const columns = printConfig[configKey]?.columns?.main;
+  if (!columns) return headers;
+  const filtered = headers.filter((header) => !header.key || columns[header.key] !== false);
+  return filtered.length ? filtered : headers;
+}
+
+function listPage({ title, subtitle = "", meta = [], headers, rows, totals: totalRows = [], tafqit: wordsValue = null, tafqitLabel = "", notes = "", configKey, emptyText = "لا توجد بيانات", landscape = false }) {
+  printTitle = title;
+  titleEl.textContent = title;
+  const shownHeaders = visibleHeaders(configKey, headers);
+  const indexes = shownHeaders.map((header) => headers.indexOf(header));
+  const shownRows = rows.map((row) => indexes.map((index) => row[index]));
+  return `<div class="print-page ${landscape ? "landscape" : ""}">
+    ${docHeader(title, subtitle, meta)}
+    <div class="section-title"><h3>${esc(title)}</h3><small>${number(rows.length)} سجل</small></div>
+    ${table(shownHeaders, shownRows, emptyText)}
+    ${totalRows.length ? totals(totalRows, wordsValue, tafqitLabel) : ""}
+    ${notesBox(notes)}
+    ${docFooter()}
+  </div>`;
+}
+
+function rangeMeta() {
+  return [
+    { label: "من", value: from || "البداية" },
+    { label: "إلى", value: to || "النهاية" },
+  ];
+}
+
+function queryFromFilters(extra = {}) {
+  const query = new URLSearchParams();
+  for (const key of ["q", "from", "to", "status", "supply_status", "incentive_status", "driver_id", "truck_id", "client_type", "approval_status", "scope", "category"]) {
+    const value = params.get(key);
+    if (value) query.set(key, value);
+  }
+  for (const [key, value] of Object.entries(extra)) {
+    if (value !== undefined && value !== null && String(value) !== "") query.set(key, String(value));
+  }
+  return query;
+}
+
+async function renderTripsList() {
+  const query = queryFromFilters({ ids: ref, limit: 500 });
+  const data = await api.get(`/api/trips?${query.toString()}`);
+  const items = data.items || [];
+  const headers = [
+    { key: "no", label: "#", class: "num" },
+    { key: "date", label: "التاريخ" },
+    { key: "driver", label: "السائق" },
+    { key: "plate", label: "الشاحنة" },
+    { key: "route", label: "المسار" },
+    { key: "client", label: "العميل" },
+    { key: "amount", label: "المبلغ", class: "num" },
+    { key: "expense", label: "المصروفات", class: "num" },
+    { key: "supply", label: "التوريد", class: "num" },
+    { key: "incType", label: "نوع الحافز" },
+    { key: "incValue", label: "قيمة الحافز", class: "num" },
+    { key: "net", label: "الصافي", class: "num" },
+    { key: "supplyStatus", label: "حالة التوريد" },
+    { key: "notes", label: "ملاحظات" },
+  ];
+  const rows = items.map((trip) => [
+    { value: trip.trip_no, class: "num" },
+    { value: trip.date },
+    { value: trip.driver_name || "—" },
+    { value: trip.truck_plate || "—" },
+    { value: `${trip.from_place || "—"} ← ${trip.to_place || "—"}` },
+    { value: trip.customer_name || trip.client_type || "—" },
+    { value: amount(trip.amount), class: "num" },
+    { value: amount(trip.expenses), class: "num" },
+    { value: amount(trip.supply_amount), class: "num" },
+    { value: trip.incentive_type || "—" },
+    { value: amount(trip.incentive_value), class: "num" },
+    { value: amount(trip.net_amount), class: "num" },
+    { value: trip.supply_status || "—" },
+    { value: trip.notes || "—" },
+  ]);
+  const sum = (key) => items.reduce((total, trip) => total + Number(trip[key] || 0), 0);
+  return listPage({
+    title: "قائمة الرحلات",
+    subtitle: `عدد الرحلات: ${number(items.length)}`,
+    meta: rangeMeta(),
+    headers,
+    rows,
+    totals: [
+      { label: "إجمالي المبالغ", value: amount(sum("amount")) },
+      { label: "المصروفات", value: amount(sum("expenses")) },
+      { label: "التوريد", value: amount(sum("supply_amount")) },
+      { label: "الصافي", value: amount(sum("net_amount")), grand: true },
+    ],
+    tafqit: sum("net_amount"),
+    tafqitLabel: "صافي الرحلات",
+    configKey: "trips",
+  });
+}
+
+async function renderOrdersList() {
+  const query = queryFromFilters({ limit: 500 });
+  const data = await api.get(`/api/orders?${query.toString()}`);
+  const items = data.items || [];
+  const headers = [
+    { key: "no", label: "رقم الإذن", class: "num" },
+    { key: "date", label: "التاريخ" },
+    { key: "accountant", label: "المحاسب" },
+    { key: "trips", label: "الرحلات", class: "num" },
+    { key: "total", label: "الإجمالي", class: "num" },
+    { key: "status", label: "الحالة" },
+    { key: "notes", label: "ملاحظات" },
+  ];
+  const rows = items.map((order) => [
+    { value: order.order_no, class: "num" },
+    { value: order.date },
+    { value: order.accountant || "—" },
+    { value: order.trips_count ?? order.trip_count, class: "num" },
+    { value: amount(order.total), class: "num" },
+    { value: order.status || "—" },
+    { value: order.notes || "—" },
+  ]);
+  return listPage({
+    title: "قائمة أذون التوريد",
+    subtitle: `عدد الأذون: ${number(items.length)}`,
+    meta: rangeMeta(),
+    headers,
+    rows,
+    totals: [
+      { label: "إجمالي الأذون", value: amount(items.reduce((total, order) => total + Number(order.total || 0), 0)), grand: true },
+    ],
+    tafqit: items.reduce((total, order) => total + Number(order.total || 0), 0),
+    tafqitLabel: "إجمالي الأذون",
+    configKey: "orders",
+  });
+}
+
+async function renderReceiptsList() {
+  const query = queryFromFilters({ limit: 500 });
+  const data = await api.get(`/api/receipts?${query.toString()}`);
+  const items = data.items || [];
+  const headers = [
+    { key: "no", label: "رقم السند", class: "num" },
+    { key: "date", label: "التاريخ" },
+    { key: "orderNo", label: "رقم الإذن", class: "num" },
+    { key: "amount", label: "المبلغ", class: "num" },
+    { key: "fee", label: "اتعاب المكتب", class: "num" },
+    { key: "method", label: "طريقة الدفع" },
+    { key: "receiver", label: "المستلم" },
+    { key: "trips", label: "الرحلات", class: "num" },
+  ];
+  const rows = items.map((receipt) => [
+    { value: receipt.receipt_no, class: "num" },
+    { value: receipt.date },
+    { value: receipt.order_no || "—", class: "num" },
+    { value: amount(receipt.amount), class: "num" },
+    { value: amount(receipt.office_fee), class: "num" },
+    { value: receipt.payment_method || "—" },
+    { value: receipt.recipient || "—" },
+    { value: receipt.trips_count, class: "num" },
+  ]);
+  const sum = (key) => items.reduce((total, receipt) => total + Number(receipt[key] || 0), 0);
+  return listPage({
+    title: "قائمة سندات الاستلام",
+    subtitle: `عدد السندات: ${number(items.length)}`,
+    meta: rangeMeta(),
+    headers,
+    rows,
+    totals: [
+      { label: "إجمالي المستلم", value: amount(sum("amount")) },
+      { label: "اتعاب المكتب", value: amount(sum("office_fee")) },
+      { label: "صافي المستلم", value: amount(sum("amount") - sum("office_fee")), grand: true },
+    ],
+    tafqit: Math.max(0, sum("amount") - sum("office_fee")),
+    tafqitLabel: "صافي المستلم",
+    configKey: "receipts",
+  });
+}
+
+async function renderVouchersList() {
+  const query = queryFromFilters({ limit: 500 });
+  const data = await api.get(`/api/vouchers?${query.toString()}`);
+  const items = data.items || [];
+  const headers = [
+    { key: "no", label: "رقم السند", class: "num" },
+    { key: "date", label: "التاريخ" },
+    { key: "driver", label: "السائق" },
+    { key: "accountant", label: "المحاسب" },
+    { key: "trips", label: "الرحلات", class: "num" },
+    { key: "total", label: "الإجمالي", class: "num" },
+    { key: "status", label: "الحالة" },
+    { key: "notes", label: "ملاحظات" },
+  ];
+  const rows = items.map((voucher) => [
+    { value: voucher.voucher_no, class: "num" },
+    { value: voucher.date },
+    { value: voucher.driver_name || "—" },
+    { value: voucher.accountant || "—" },
+    { value: voucher.trips_count, class: "num" },
+    { value: amount(voucher.total), class: "num" },
+    { value: voucher.status || "—" },
+    { value: voucher.notes || "—" },
+  ]);
+  return listPage({
+    title: "قائمة سندات الحوافز",
+    subtitle: `عدد السندات: ${number(items.length)}`,
+    meta: rangeMeta(),
+    headers,
+    rows,
+    totals: [{ label: "إجمالي الحوافز", value: amount(items.reduce((total, voucher) => total + Number(voucher.total || 0), 0)), grand: true }],
+    tafqit: items.reduce((total, voucher) => total + Number(voucher.total || 0), 0),
+    tafqitLabel: "إجمالي الحوافز",
+    configKey: "vouchers",
+  });
+}
+
+async function renderExpensesList() {
+  const query = queryFromFilters({ limit: 500 });
+  const data = await api.get(`/api/expenses?${query.toString()}`);
+  const items = data.items || [];
+  const headers = [
+    { key: "date", label: "التاريخ" },
+    { key: "category", label: "الفئة" },
+    { key: "amount", label: "المبلغ", class: "num" },
+    { key: "scope", label: "النطاق" },
+    { key: "trip", label: "الرحلة", class: "num" },
+    { key: "driver", label: "السائق" },
+    { key: "plate", label: "الشاحنة" },
+    { key: "method", label: "طريقة الدفع" },
+    { key: "deduct", label: "يخصم من العميل" },
+    { key: "affects", label: "يؤثر على الحافز" },
+    { key: "ref", label: "المرجع" },
+    { key: "notes", label: "ملاحظات" },
+  ];
+  const rows = items.map((expense) => [
+    { value: expense.date },
+    { value: expense.category || "—" },
+    { value: amount(expense.amount), class: "num" },
+    { value: expense.scope || "—" },
+    { value: expense.trip_no ? `#${expense.trip_no}` : "—", class: "num" },
+    { value: expense.driver_name || "—" },
+    { value: expense.truck_plate || "—" },
+    { value: expense.payment_method || "—" },
+    { value: expense.deduct_from_customer ? "نعم" : "لا" },
+    { value: expense.affects_incentive ? "نعم" : "لا" },
+    { value: expense.reference || "—" },
+    { value: expense.notes || "—" },
+  ]);
+  const summary = data.summary || {};
+  return listPage({
+    title: "قائمة المصروفات",
+    subtitle: `عدد المصروفات: ${number(items.length)}`,
+    meta: rangeMeta(),
+    headers,
+    rows,
+    totals: [
+      { label: "إجمالي المصروفات", value: amount(summary.total) },
+      { label: "يخصم من العميل", value: amount(summary.deducted) },
+      { label: "يؤثر على الحافز", value: amount(summary.incentive_effect), grand: true },
+    ],
+    tafqit: summary.total,
+    tafqitLabel: "إجمالي المصروفات",
+    configKey: "expenses",
+  });
+}
+
+async function renderOilList(all = false) {
+  const query = queryFromFilters({ limit: 500 });
+  const data = await api.get(`/api/oil?${query.toString()}`);
+  if (all) {
+    const statuses = data.statuses || [];
+    const headers = [
+      { key: "plate", label: "الشاحنة" },
+      { key: "make", label: "الماركة" },
+      { key: "lastDate", label: "آخر غيار" },
+      { key: "lastOdo", label: "آخر قراءة", class: "num" },
+      { key: "current", label: "الحالي", class: "num" },
+      { key: "interval", label: "الفاصل", class: "num" },
+      { key: "next", label: "القراءة القادمة", class: "num" },
+      { key: "remain", label: "المتبقي", class: "num" },
+      { key: "status", label: "الحالة" },
+    ];
+    const rows = statuses.map((truck) => [
+      { value: truck.plate },
+      { value: [truck.make, truck.model].filter(Boolean).join(" ") || "—" },
+      { value: truck.last_date || "—" },
+      { value: number(truck.last_reading), class: "num" },
+      { value: number(truck.current_reading), class: "num" },
+      { value: number(truck.interval), class: "num" },
+      { value: number(truck.next_reading), class: "num" },
+      { value: number(truck.remain), class: "num" },
+      { value: truck.status || "—" },
+    ]);
+    return listPage({
+      title: "كشف حالة زيوت الشاحنات",
+      subtitle: `عدد الشاحنات: ${number(statuses.length)}`,
+      meta: rangeMeta(),
+      headers,
+      rows,
+      configKey: "oilAll",
+    });
+  }
+  const items = data.items || [];
+  const headers = [
+    { key: "date", label: "التاريخ" },
+    { key: "plate", label: "الشاحنة" },
+    { key: "oilType", label: "نوع الزيت" },
+    { key: "workshop", label: "الورشة" },
+    { key: "odo", label: "العداد", class: "num" },
+    { key: "interval", label: "الفاصل", class: "num" },
+    { key: "next", label: "القادم", class: "num" },
+    { key: "cost", label: "التكلفة", class: "num" },
+    { key: "driver", label: "السائق" },
+    { key: "notes", label: "ملاحظات" },
+  ];
+  const rows = items.map((item) => [
+    { value: item.date },
+    { value: item.truck_plate || item.plate || "—" },
+    { value: item.oil_type || "—" },
+    { value: item.workshop || "—" },
+    { value: number(item.odometer_reading), class: "num" },
+    { value: number(item.interval), class: "num" },
+    { value: number(item.next_reading), class: "num" },
+    { value: amount(item.cost), class: "num" },
+    { value: item.driver || "—" },
+    { value: item.notes || "—" },
+  ]);
+  return listPage({
+    title: "سجل غيارات الزيت",
+    subtitle: `عدد الغيارات: ${number(items.length)}`,
+    meta: rangeMeta(),
+    headers,
+    rows,
+    totals: [{ label: "إجمالي التكلفة", value: amount(data.summary?.cost), grand: true }],
+    tafqit: data.summary?.cost,
+    tafqitLabel: "إجمالي التكلفة",
+    configKey: "oil",
+  });
+}
+
+async function renderReportPrint() {
+  const query = queryFromFilters();
+  const data = await api.get(`/api/reports/detail?${query.toString()}`);
+  const s = data.summary || {};
+  const rows = data.rows || [];
+  const headers = [
+    { key: "date", label: "التاريخ" },
+    { key: "no", label: "#", class: "num" },
+    { key: "driver", label: "السائق" },
+    { key: "plate", label: "الشاحنة" },
+    { key: "route", label: "المسار" },
+    { key: "client", label: "العميل" },
+    { key: "amount", label: "المبلغ", class: "num" },
+    { key: "expense", label: "المصروفات", class: "num" },
+    { key: "net", label: "الصافي", class: "num" },
+    { key: "supply", label: "التوريد", class: "num" },
+    { key: "received", label: "المستلم", class: "num" },
+    { key: "remaining", label: "المتبقي", class: "num" },
+    { key: "mode", label: "نوع التوريد" },
+    { key: "status", label: "الاعتماد" },
+  ];
+  const tableRows = rows.map((trip) => [
+    { value: trip.date },
+    { value: trip.trip_no, class: "num" },
+    { value: trip.driver_name || "—" },
+    { value: trip.truck_plate || "—" },
+    { value: `${trip.from_place || "—"} ← ${trip.to_place || "—"}` },
+    { value: trip.customer_name || trip.client_type || "—" },
+    { value: amount(trip.amount), class: "num" },
+    { value: amount(trip.expenses), class: "num" },
+    { value: amount(trip.net_amount), class: "num" },
+    { value: amount(trip.supply_amount), class: "num" },
+    { value: amount(trip.received_amount), class: "num" },
+    { value: amount(trip.remaining_supply), class: "num" },
+    { value: trip.supply_mode || "—" },
+    { value: trip.approval_status || "—" },
+  ]);
+  printTitle = "التقرير التفصيلي للرحلات";
+  titleEl.textContent = printTitle;
+  return `<div class="print-page">
+    ${docHeader("التقرير التفصيلي للرحلات", `من ${from || "البداية"} إلى ${to || "النهاية"}`, [
+      { label: "عدد الرحلات", value: number(s.count) },
+      { label: "إجمالي المبالغ", value: amount(s.amount) },
+    ])}
+    ${reportConfig.showSummary === false ? "" : summaryGrid([
+      { label: "الرحلات", value: number(s.count) },
+      { label: "إجمالي المبالغ", value: amount(s.amount) },
+      { label: "المصروفات", value: amount(s.expenses) },
+      { label: "الصافي", value: amount(s.net) },
+      { label: "التوريد", value: amount(s.supply) },
+      { label: "المستلم", value: amount(s.received) },
+      { label: "المتبقي", value: amount(s.remaining), tone: "balance" },
+      { label: "بانتظار الاعتماد", value: number(s.pending_approval) },
+    ])}
+    ${s.remaining != null ? tafqitLine("المتبقي", s.remaining) : ""}
+    ${reportConfig.showAging === false ? "" : `<div class="section-title"><h3>أعمار المتبقي</h3></div>
+      ${table(
+        [
+          { label: "الفئة" }, { label: "المتبقي", class: "num" },
+        ],
+        ["0-30", "31-60", "61-90", "91+"].map((key) => [{ value: `${key} يوم` }, { value: amount(data.aging?.[key]), class: "num" }])
+      )}`}
+    ${reportConfig.showCompare !== false && data.previous ? `<div class="section-title"><h3>مقارنة بالفترة السابقة</h3><small>${esc(data.previous_range?.from || "")} → ${esc(data.previous_range?.to || "")}</small></div>
+      ${table(
+        [{ label: "البند" }, { label: "الفترة الحالية", class: "num" }, { label: "الفترة السابقة", class: "num" }],
+        [
+          [{ value: "الرحلات" }, { value: number(s.count), class: "num" }, { value: number(data.previous.count), class: "num" }],
+          [{ value: "المبالغ" }, { value: amount(s.amount), class: "num" }, { value: amount(data.previous.amount), class: "num" }],
+          [{ value: "الصافي" }, { value: amount(s.net), class: "num" }, { value: amount(data.previous.net), class: "num" }],
+          [{ value: "المستلم" }, { value: amount(s.received), class: "num" }, { value: amount(data.previous.received), class: "num" }],
+        ]
+      )}` : ""}
+    <div class="section-title"><h3>تفصيل الرحلات</h3><small>${number(rows.length)} رحلة</small></div>
+    ${table(visibleHeaders("report", headers), tableRows.map((row) => visibleHeaders("report", headers).map((header) => row[headers.indexOf(header)])), "لا توجد رحلات مطابقة")}
+    ${docFooter()}
+  </div>`;
+}
+
+function pageDimensions(pageSize, orientation) {
+  const sheets = {
+    A3: [297, 420],
+    A4: [210, 297],
+    A5: [148, 210],
+    Letter: [216, 279],
+    Legal: [216, 356],
+  };
+  const base = sheets[pageSize] || sheets.A4;
+  return orientation === "landscape" ? [base[1], base[0]] : base;
+}
+
+function applyPrintConfig(type, docType = type) {
+  const cfg = printConfig[docType] || printConfig[type] || {};
+  const pageSize = cfg.pageSize || "A4";
+  const orientation = cfg.orientation || "portrait";
+  const margin = Number(cfg.margin ?? 10);
+  const fontSize = Number(cfg.fontSize ?? 11);
+  const [width, height] = pageDimensions(pageSize, orientation);
+  let style = document.getElementById("dynamic-print-style");
+  if (!style) {
+    style = document.createElement("style");
+    style.id = "dynamic-print-style";
+    document.head.appendChild(style);
+  }
+  style.textContent = `@media print {
+    @page { size: ${pageSize} ${orientation}; margin: 0; }
+    body { font-size: ${fontSize}px; }
+  }`;
+  root.style.setProperty("--page-w", `${width}mm`);
+  root.style.setProperty("--page-h", `${height}mm`);
+  root.style.setProperty("--page-pad", `${margin}mm`);
+  const scale = Number(cfg.pageScale || 100) / 100;
+  root.style.setProperty("--doc-font", `${Math.max(8, fontSize * scale)}px`);
+}
+
 function showError(message) {
   titleEl.textContent = "تعذر فتح المستند";
   setStatus(message);
@@ -394,31 +916,164 @@ function showError(message) {
   </div>`;
 }
 
-async function load() {
-  if (!ref) {
-    showError("لم يتم تحديد المستند المطلوب طباعته.");
-    return;
+function printStamp() {
+  const now = new Date();
+  const pad = (value) => String(value).padStart(2, "0");
+  return `${now.getFullYear()}-${pad(now.getMonth() + 1)}-${pad(now.getDate())} ${pad(now.getHours())}:${pad(now.getMinutes())}`;
+}
+
+function paginatePrint() {
+  const printPage = root.querySelector(".print-page");
+  if (!printPage) return;
+  const headerEl = printPage.querySelector(".doc-head");
+  const footerEl = printPage.querySelector(".doc-footer");
+  const headerHtml = headerEl ? headerEl.outerHTML : "";
+  const footerLeft = esc(footerEl?.querySelector("span")?.textContent || company);
+
+  const blocks = [];
+  for (const node of [...printPage.childNodes]) {
+    if (node === headerEl || node === footerEl) continue;
+    if (node.nodeType === 3 && !String(node.textContent || "").trim()) continue;
+    blocks.push(node);
   }
+
+  const pagesRoot = document.createElement("div");
+  pagesRoot.id = "pages";
+  // Attach the page container before measuring so scrollHeight/clientHeight are real.
+  root.replaceChildren(pagesRoot);
+  const pages = [];
+  let bodyEl = null;
+
+  const newPage = () => {
+    const page = document.createElement("div");
+    page.className = "page";
+    const head = document.createElement("div");
+    head.className = "phead";
+    head.innerHTML = headerHtml;
+    const body = document.createElement("div");
+    body.className = "pbody";
+    const foot = document.createElement("div");
+    foot.className = "pfoot";
+    foot.innerHTML = "<span>&nbsp;</span><span>&nbsp;</span>";
+    page.append(head, body, foot);
+    pagesRoot.appendChild(page);
+    pages.push(page);
+    bodyEl = body;
+    return body;
+  };
+
+  const fits = () => bodyEl.scrollHeight <= bodyEl.clientHeight + 1;
+
+  const splitTable = (table) => {
+    const tbody = table.tBodies?.[0];
+    if (!tbody || tbody.rows.length < 2) return false;
+    const rows = [...tbody.rows];
+    const thead = table.tHead ? table.tHead.cloneNode(true) : null;
+    const tfoot = table.tFoot ? table.tFoot.cloneNode(true) : null;
+    const colgroup = table.querySelector("colgroup");
+    const className = table.className;
+    const style = table.getAttribute("style") || "";
+    table.remove();
+    let index = 0;
+    let lastTable = null;
+    while (index < rows.length) {
+      const part = document.createElement("table");
+      if (className) part.className = className;
+      if (style) part.setAttribute("style", style);
+      if (colgroup) part.appendChild(colgroup.cloneNode(true));
+      if (thead) part.appendChild(thead.cloneNode(true));
+      const partBody = document.createElement("tbody");
+      part.appendChild(partBody);
+      bodyEl.appendChild(part);
+      lastTable = part;
+      let added = 0;
+      while (index < rows.length) {
+        partBody.appendChild(rows[index]);
+        if (!fits() && added > 0) {
+          partBody.removeChild(rows[index]);
+          break;
+        }
+        added++;
+        index++;
+        if (!fits()) break;
+      }
+      if (index < rows.length) newPage();
+    }
+    if (tfoot && lastTable) lastTable.appendChild(tfoot);
+    return true;
+  };
+
+  const appendBlock = (node) => {
+    bodyEl.appendChild(node);
+    if (fits()) return;
+    if (node.tagName === "TABLE" && splitTable(node)) return;
+    if (node.parentNode === bodyEl) bodyEl.removeChild(node);
+    if (!bodyEl.childNodes.length) {
+      bodyEl.appendChild(node);
+      return;
+    }
+    newPage();
+    bodyEl.appendChild(node);
+  };
+
+  newPage();
+  blocks.forEach(appendBlock);
+
+  const total = pages.length;
+  const stamp = printStamp();
+  pages.forEach((page, index) => {
+    const foot = page.querySelector(".pfoot");
+    foot.innerHTML = `<span>${footerLeft} · ${stamp}</span><span>صفحة ${index + 1} من ${total}</span>`;
+  });
+
+}
+
+async function load() {
   const refs = await api.get("/api/refs").catch(() => ({ settings: {} }));
   settings = refs.settings || {};
   currency = settings["العملة"] || "ر.س";
   company = settings["اسم_الشركة"] || "رحلات الشاحنات";
   companyEn = settings["اسم_الشركة_EN"] || "";
+  companyLogo = settings["شعار_الشركة"] || "";
+  companyCopyright = settings["حقوق_النشر"] || "";
+  companyPhone = settings["هاتف_الشركة"] || "";
+  companyAddress = settings["عنوان_الشركة"] || "";
+  try { printConfig = JSON.parse(settings["إعدادات_الطباعة"] || "{}"); } catch { printConfig = {}; }
+  try { reportConfig = JSON.parse(settings["إعدادات_التقارير"] || "{}"); } catch { reportConfig = {}; }
 
   let content = "";
-  if (type === "trip") {
+  if (type === "trips") {
+    content = await renderTripsList();
+  } else if (type === "orders") {
+    content = await renderOrdersList();
+  } else if (type === "receipts") {
+    content = await renderReceiptsList();
+  } else if (type === "vouchers") {
+    content = await renderVouchersList();
+  } else if (type === "expenses") {
+    content = await renderExpensesList();
+  } else if (type === "oil" || type === "oilAll") {
+    content = await renderOilList(type === "oilAll");
+  } else if (type === "report") {
+    content = await renderReportPrint();
+  } else if (type === "trip") {
+    if (!ref) throw new Error("لم يتم تحديد الرحلة المطلوبة.");
     const data = await api.get(`/api/trips/${encodeURIComponent(ref)}`);
     content = renderTrip(data);
   } else if (type === "order") {
+    if (!ref) throw new Error("لم يتم تحديد الإذن المطلوب.");
     const data = await api.get(`/api/orders/${encodeURIComponent(ref)}`);
     content = renderOrder(data);
   } else if (type === "receipt") {
+    if (!ref) throw new Error("لم يتم تحديد السند المطلوب.");
     const data = await api.get(`/api/receipts/${encodeURIComponent(ref)}`);
     content = renderReceipt(data);
   } else if (type === "voucher") {
+    if (!ref) throw new Error("لم يتم تحديد سند الحافز المطلوب.");
     const data = await api.get(`/api/vouchers/${encodeURIComponent(ref)}`);
     content = renderVoucher(data);
   } else if (type === "statement") {
+    if (!ref) throw new Error("لم يتم تحديد العميل المطلوب.");
     const query = new URLSearchParams();
     if (from) query.set("from", from);
     if (to) query.set("to", to);
@@ -428,10 +1083,17 @@ async function load() {
     throw new Error("نوع المستند غير معروف.");
   }
   root.innerHTML = content;
+  applyPrintConfig(type);
+  paginatePrint();
   document.title = printTitle;
   setStatus("المستند جاهز للطباعة.");
   if (autoPrint) {
-    setTimeout(() => window.print(), 500);
+    const openDialog = () => {
+      try { window.focus(); } catch {}
+      setTimeout(() => window.print(), 120);
+    };
+    if (document.readyState === "complete") openDialog();
+    else window.addEventListener("load", openDialog, { once: true });
   }
 }
 

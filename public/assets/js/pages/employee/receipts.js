@@ -1,6 +1,7 @@
 import { api } from "../../core/api.js";
-import { date, esc, money, number, today } from "../../core/format.js";
+import { badge, date, esc, money, number, today } from "../../core/format.js";
 import { openPrint } from "../../core/print.js";
+import { actionMenu, rowViewButton } from "../../core/actions.js";
 import { loadRefs } from "../../core/state.js";
 import { emptyState, field, formToObject, loadingBlock, openModal, setBusy, toast } from "../../core/ui.js";
 import { openWhatsApp } from "../../core/wa.js";
@@ -16,7 +17,11 @@ function receiptRow(receipt) {
     <td class="num">${money(receipt.office_fee)}</td>
     <td class="num">${number(receipt.trips_count)}</td>
     <td>${esc(receipt.recipient || "—")}</td>
-    <td><button class="btn btn-ghost btn-sm" type="button" data-no="${esc(receipt.receipt_no)}">عرض</button></td>
+    <td><div class="actions">${rowViewButton(`data-action="view" data-no="${esc(receipt.receipt_no)}"`, `عرض تفاصيل السند ${receipt.receipt_no}`)}${actionMenu([
+      { label: "عرض السند", action: "view", data: { no: receipt.receipt_no }, icon: "👁️" },
+      { label: "طباعة السند", action: "print", data: { no: receipt.receipt_no }, icon: "🖨️" },
+      { label: "إرسال واتساب", action: "wa", data: { no: receipt.receipt_no }, icon: "💬" },
+    ], { label: `إجراءات السند ${receipt.receipt_no}` })}</div></td>
   </tr>`;
 }
 
@@ -53,8 +58,9 @@ async function showReceipt(receiptNo) {
         <div class="item"><span>ملاحظات</span><strong>${esc(r.notes || "—")}</strong></div>
       </div>
       <div class="section-title" style="margin-top:18px"><h3>رحلات السند</h3></div>
-      <div class="table-wrap"><table><thead><tr><th>#</th><th>التاريخ</th><th>المسار</th><th>السائق</th><th>المستلم</th></tr></thead><tbody>
-        ${(data.trips || []).map((t) => `<tr><td class="num">${esc(t.trip_no)}</td><td>${date(t.date)}</td><td>${esc(t.from_place)} ← ${esc(t.to_place)}</td><td>${esc(t.driver_name || "—")}</td><td class="num">${money(t.received_amount)}</td></tr>`).join("") || `<tr><td colspan="5">${emptyState("لا توجد رحلات")}</td></tr>`}
+      ${data.order ? `<div class="alert info">إجمالي الإذن: <strong class="num">${money(data.order.supply_total)}</strong> — المستلم من الإذن: <strong class="num">${money(data.order.received_total)}</strong></div>` : ""}
+      <div class="table-wrap"><table><thead><tr><th>#</th><th>التاريخ</th><th>المسار</th><th>السائق</th><th>مبلغ الإذن</th><th>المستلم في السند</th><th>إجمالي المستلم للرحلة</th></tr></thead><tbody>
+        ${(data.trips || []).map((t) => `<tr><td class="num">${esc(t.trip_no)}</td><td>${date(t.date)}</td><td>${esc(t.from_place)} ← ${esc(t.to_place)}</td><td>${esc(t.driver_name || "—")}</td><td class="num">${money(t.order_target ?? t.supply_amount)}</td><td class="num">${money(t.received_amount)}</td><td class="num">${money(t.total_received)}</td></tr>`).join("") || `<tr><td colspan="7">${emptyState("لا توجد رحلات")}</td></tr>`}
       </tbody></table></div>`,
       footer: `<button class="btn btn-ghost" type="button" data-print>طباعة</button>
         <button class="btn btn-success" type="button" data-wa>واتساب</button>
@@ -81,24 +87,29 @@ async function openReceiptForm() {
   let orders = [];
   try {
     const data = await api.get("/api/orders?limit=300");
-    orders = (data.items || []).filter((o) => o.status === "بانتظار الاستلام");
+    orders = (data.items || []).filter((o) => ["بانتظار الاستلام", "استلام جزئي"].includes(o.status));
   } catch (error) {
     body.innerHTML = `<div class="alert error">${esc(error.message)}</div>`;
     return;
   }
   if (!orders.length) {
-    body.innerHTML = `<div class="alert warning">لا توجد أذون توريد متاحة لإنشاء سند استلام.</div>`;
+    body.innerHTML = `<div class="alert warning">لا توجد أذون توريد مفتوحة لإنشاء سند استلام.</div>`;
     return;
   }
   body.innerHTML = `<form id="receipt-form">
     <div class="field-row">
       ${field("إذن التوريد", `<select name="order_no" required>
-        ${orders.map((o) => `<option value="${esc(o.order_no)}" data-total="${Number(o.total || 0)}">${esc(o.order_no)} — ${esc(o.accountant || "")} — ${money(o.total)}</option>`).join("")}
+        ${orders.map((o) => `<option value="${esc(o.order_no)}">${esc(o.order_no)} — ${esc(o.accountant || "")} — ${money(o.total)} — ${esc(o.status)}</option>`).join("")}
       </select>`)}
       ${field("التاريخ", `<input name="date" type="date" required value="${today()}">`)}
     </div>
+    <div class="section-title" style="margin-top:6px">
+      <h3>توزيع مبلغ الاستلام على الرحلات</h3>
+      <button class="btn btn-ghost btn-sm" type="button" id="fill-alloc">تعبئة المتبقي</button>
+    </div>
+    <div id="receipt-allocations">${loadingBlock("جارٍ تحميل رحلات الإذن...")}</div>
     <div class="field-row-3">
-      ${field("المبلغ", `<input name="amount" type="number" min="0" step="0.01" required>`)}
+      ${field("إجمالي المبلغ المستلم", `<input name="amount" type="number" min="0" step="0.01" readonly required>`)}
       ${field("اتعاب المكتب", `<input name="office_fee" type="number" min="0" step="0.01" value="0">`)}
       ${field("طريقة الدفع", `<select name="payment_method">${["نقدي", "تحويل", "شيك", "آجل"].map((v) => `<option value="${v}">${v}</option>`).join("")}</select>`)}
     </div>
@@ -108,19 +119,88 @@ async function openReceiptForm() {
   const form = body.querySelector("#receipt-form");
   const orderSelect = form.querySelector("[name=order_no]");
   const amount = form.querySelector("[name=amount]");
-  const setAmount = () => {
-    const option = orderSelect.selectedOptions[0];
-    amount.value = option?.dataset.total || "0";
+  const allocationsBox = body.querySelector("#receipt-allocations");
+  const submit = wrap.querySelector("button[type=submit]");
+  const round2 = (value) => Math.round((Number(value) || 0) * 100) / 100;
+  let currentOrder = null;
+  const allocationInputs = () => [...allocationsBox.querySelectorAll(".receipt-alloc")];
+  const updateTotal = () => {
+    const total = allocationInputs().reduce((sum, input) => sum + Math.max(0, Number(input.value || 0)), 0);
+    amount.value = String(round2(total));
+    submit.disabled = total <= 0.009;
   };
-  orderSelect.addEventListener("change", setAmount);
-  setAmount();
+  const renderAllocations = (data) => {
+    const trips = data.trips || [];
+    if (!trips.length) {
+      allocationsBox.innerHTML = `<div class="alert warning">لا توجد رحلات مرتبطة بهذا الإذن.</div>`;
+      amount.value = "0";
+      submit.disabled = true;
+      return;
+    }
+    allocationsBox.innerHTML = `<div class="table-wrap" style="max-height:360px"><table>
+      <thead><tr><th>#</th><th>التاريخ</th><th>المسار</th><th>السائق</th><th>نوع التوريد</th><th>مبلغ الإذن</th><th>المستلم سابقًا</th><th>المتبقي للإذن</th><th>المبلغ المستلم الآن</th></tr></thead>
+      <tbody>${trips.map((t) => {
+        const remaining = Math.max(0, Number(t.remaining_for_order || 0));
+        return `<tr>
+          <td class="num">${esc(t.trip_no)}</td>
+          <td>${date(t.date)}</td>
+          <td>${esc(t.from_place)} ← ${esc(t.to_place)}</td>
+          <td>${esc(t.driver_name || "—")}</td>
+          <td>${badge(t.supply_mode)}</td>
+          <td class="num">${money(t.allocated_amount ?? t.supply_amount)}</td>
+          <td class="num">${money(t.received_for_order)}</td>
+          <td class="num">${money(remaining)}</td>
+          <td><input class="receipt-alloc" type="number" min="0" max="${remaining}" step="0.01" value="${remaining > 0 ? round2(remaining) : 0}" data-trip-id="${t.id}" data-max="${remaining}" ${remaining <= 0.009 ? "disabled" : ""} style="min-width:120px"></td>
+        </tr>`;
+      }).join("")}</tbody>
+    </table></div>`;
+    allocationInputs().forEach((input) => {
+      input.addEventListener("input", () => {
+        const max = Number(input.dataset.max || 0);
+        let value = Number(input.value || 0);
+        if (!Number.isFinite(value) || value < 0) value = 0;
+        if (value > max) input.value = String(round2(max));
+        updateTotal();
+      });
+    });
+    updateTotal();
+  };
+  const loadOrder = async (orderNo) => {
+    if (!orderNo) return;
+    allocationsBox.innerHTML = loadingBlock("جارٍ تحميل رحلات الإذن...");
+    amount.value = "0";
+    submit.disabled = true;
+    try {
+      currentOrder = await api.get(`/api/orders/${encodeURIComponent(orderNo)}`);
+      renderAllocations(currentOrder);
+    } catch (error) {
+      allocationsBox.innerHTML = `<div class="alert error">${esc(error.message)}</div>`;
+    }
+  };
+  orderSelect.addEventListener("change", () => loadOrder(orderSelect.value));
+  body.querySelector("#fill-alloc")?.addEventListener("click", () => {
+    allocationInputs().forEach((input) => {
+      if (!input.disabled) input.value = String(round2(input.dataset.max || 0));
+    });
+    updateTotal();
+  });
+  await loadOrder(orderSelect.value);
 
   form.addEventListener("submit", async (event) => {
     event.preventDefault();
-    const submit = wrap.querySelector("button[type=submit]");
+    const allocations = allocationInputs()
+      .map((input) => ({ trip_id: Number(input.dataset.tripId), amount: round2(input.value) }))
+      .filter((row) => row.trip_id && row.amount > 0);
+    if (!allocations.length) {
+      toast("حدد مبلغًا مستلمًا لرحلة واحدة على الأقل.", "warning");
+      return;
+    }
+    const payload = formToObject(form);
+    payload.allocations = allocations;
+    delete payload.amount;
     setBusy(submit, true, "جارٍ الإنشاء...");
     try {
-      const result = await api.post("/api/receipts", formToObject(form));
+      const result = await api.post("/api/receipts", payload);
       toast(`تم إنشاء سند الاستلام ${result.receipt.receipt_no}.`, "success");
       close();
       await loadReceipts();
@@ -162,8 +242,13 @@ export async function renderReceipts() {
     await loadReceipts();
   });
   outlet.querySelector("#receipts-table").addEventListener("click", (event) => {
-    const button = event.target.closest("[data-no]");
-    if (button) showReceipt(button.dataset.no);
+    const button = event.target.closest("[data-action]");
+    if (!button) return;
+    const no = button.dataset.no;
+    if (!no) return;
+    if (button.dataset.action === "view") showReceipt(no);
+    if (button.dataset.action === "print") openPrint("receipt", no);
+    if (button.dataset.action === "wa") openWhatsApp({ type: "receipt", ref: no });
   });
   await loadReceipts();
 }

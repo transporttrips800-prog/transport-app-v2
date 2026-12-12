@@ -231,6 +231,11 @@ export default function adminRoutes(router) {
 
   router.get("/api/admin/levels", async ({ request, env }) => {
     await requireAdmin(env, request);
-    return ok({ levels: await all(env, "SELECT * FROM levels ORDER BY name") });
+    const levels = await all(
+      env,
+      `SELECT l.*, (SELECT COUNT(*) FROM users u WHERE u.role = l.name) AS users_count
+         FROM levels l ORDER BY l.name`
+    );
+    return ok({ levels });
   });
 }
