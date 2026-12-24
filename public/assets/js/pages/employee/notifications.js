@@ -38,10 +38,11 @@ export async function renderNotifications() {
     try {
       const data = await api.get("/api/notifications");
       const groups = data.groups || [];
+      const summaryKeys = ["pending_approval", "overdue_supply", "overdue_incentive", "pending_orders", "pending_vouchers", "oil_due"];
       const html = `<div class="stats">
-        ${["pending_approval", "overdue_supply", "overdue_incentive", "oil_due"].map((key) => {
+        ${summaryKeys.map((key) => {
           const group = groups.find((g) => g.key === key) || {};
-          const tone = key === "pending_approval" ? "warning" : key === "oil_due" ? "danger" : "info";
+          const tone = group.tone || (key === "pending_approval" ? "warning" : key === "oil_due" ? "danger" : "info");
           return `<div class="stat ${tone}"><div class="label"><span>${esc(group.title || key)}</span></div><div class="value">${number(group.count || 0)}</div><div class="hint">${esc(group.hint || "")}</div></div>`;
         }).join("")}
       </div>
@@ -54,7 +55,7 @@ export async function renderNotifications() {
     }
   };
   outlet.innerHTML = `<div class="page-head">
-    <div><h3>التنبيهات والمتأخرات</h3><p>رحلات بانتظار الاعتماد، توريد متأخر، حوافز غير مصروفة، وغيارات زيوت مستحقة.</p></div>
+    <div><h3>التنبيهات والمتأخرات</h3><p>رحلات بانتظار الاعتماد، توريد متأخر، أذون بانتظار الاستلام، حوافز غير مصروفة، وغيارات زيوت مستحقة.</p></div>
     <button class="btn btn-primary" type="button" id="refresh-notifications">تحديث التنبيهات</button>
   </div>
   <div class="alert info">التنبيهات محسوبة من حدود التأخير المحفوظة في الإعدادات العامة.</div>

@@ -20,6 +20,7 @@ const TABS = [
   ["customer_roots", "أنواع العملاء"],
   ["accountants", "المحاسبون"],
   ["prices", "الأسعار"],
+  ["place_dictionary", "قاموس الأماكن"],
   ["inc_types", "أنواع الحوافز"],
   ["assignments", "التسكين"],
 ];
@@ -40,7 +41,8 @@ function activeLabel(type) {
 
 function defaultValues(type) {
   if (type === "customer_roots") return { status: "نشط", type: "خارجي" };
-  if (type === "inc_types") return { active: 1, is_default: 0, sort_order: 0, rate: 10 };
+  if (type === "inc_types") return { active: 1, is_default: 0, sort_order: 0, rate: 10, payout_cycle: "monthly", payout_cycle_day: 1 };
+  if (type === "place_dictionary") return { kind: "domestic", status: "معتمد", country: "السعودية" };
   if (type === "assignments") return { status: "نشط" };
   if (type === "trucks") return { year: new Date().getFullYear() };
   return {};
@@ -75,8 +77,12 @@ function formFields(type, row = {}) {
   }
   if (type === "inc_types") {
     return `<div class="field-row-3">${field("الاسم", `<input name="name" required maxlength="100" value="${esc(v.name || "")}">`)}${field("النسبة %", `<input name="rate" type="number" min="0" max="100" step="0.01" value="${esc(v.rate ?? 0)}">`)}${field("الترتيب", `<input name="sort_order" type="number" value="${esc(v.sort_order ?? 0)}">`)}</div>
-      <div class="field-row">${field("نشط", `<select name="active"><option value="1" ${Number(v.active) ? "selected" : ""}>نعم</option><option value="0" ${!Number(v.active) ? "selected" : ""}>لا</option></select>`)}${field("افتراضي", `<select name="is_default"><option value="0" ${!Number(v.is_default) ? "selected" : ""}>لا</option><option value="1" ${Number(v.is_default) ? "selected" : ""}>نعم</option></select>`)}</div>
-      ${field("ملاحظات", `<textarea name="notes" maxlength="1000">${esc(v.notes || "")}</textarea>`)}`;
+      <div class="field-row-3">${field("نشط", `<select name="active"><option value="1" ${Number(v.active) ? "selected" : ""}>نعم</option><option value="0" ${!Number(v.active) ? "selected" : ""}>لا</option></select>`)}${field("دورة الصرف", `<select name="payout_cycle"><option value="monthly" ${v.payout_cycle !== "semimonthly" ? "selected" : ""}>شهري</option><option value="semimonthly" ${v.payout_cycle === "semimonthly" ? "selected" : ""}>نصف شهري</option></select>`)}${field("يوم الصرف", `<input name="payout_cycle_day" type="number" min="1" max="28" value="${esc(v.payout_cycle_day ?? 1)}">`)}</div>
+      <div class="field-row">${field("افتراضي", `<select name="is_default"><option value="0" ${!Number(v.is_default) ? "selected" : ""}>لا</option><option value="1" ${Number(v.is_default) ? "selected" : ""}>نعم</option></select>`)}${field("ملاحظات", `<input name="notes" maxlength="1000" value="${esc(v.notes || "")}">`)}</div>`;
+  }
+  if (type === "place_dictionary") {
+    return `<div class="field-row-3">${field("الاسم", `<input name="name" required maxlength="200" value="${esc(v.name || "")}">`)}${field("النوع", `<select name="kind"><option value="domestic" ${v.kind !== "foreign" ? "selected" : ""}>مدينة محلية</option><option value="foreign" ${v.kind === "foreign" ? "selected" : ""}>دولة خارجية</option></select>`)}${field("الحالة", `<select name="status">${["معتمد", "مقترح", "موقوف"].map((x) => `<option value="${x}" ${v.status === x ? "selected" : ""}>${x}</option>`).join("")}</select>`)}</div>
+      <div class="field-row">${field("الدولة", `<input name="country" maxlength="100" value="${esc(v.country || "")}" placeholder="السعودية / الكويت">`)}${field("أسماء بديلة", `<input name="aliases" maxlength="500" value="${esc(v.aliases || "")}" placeholder="جده، جدة، jeddah">`)}</div>`;
   }
   return `<div class="field-row">${field("السائق", `<select name="driver_id" required>${options(state.refs?.drivers, "id", "name", v.driver_id)}</select>`)}${field("الشاحنة", `<select name="truck_id" required>${options(state.refs?.trucks, "id", "plate", v.truck_id)}</select>`)}</div>
     <div class="field-row-3">${field("من تاريخ", `<input name="from_date" type="date" value="${esc(v.from_date || "")}">`)}${field("إلى تاريخ", `<input name="to_date" type="date" value="${esc(v.to_date || "")}">`)}${field("الحالة", `<select name="status">${["نشط", "ملغي"].map((x) => `<option value="${x}" ${v.status === x ? "selected" : ""}>${x}</option>`).join("")}</select>`)}</div>
@@ -90,7 +96,8 @@ function rowCells(type, row) {
   if (type === "customer_roots") return [esc(row.name), esc(row.type || "—"), esc(row.status || "—"), esc(row.notes || "—")];
   if (type === "accountants") return [esc(row.name), esc(row.branch || "—"), esc(row.phone || "—"), esc(row.email || "—")];
   if (type === "prices") return [esc(row.from_place), esc(row.to_place), money(row.price), esc(row.notes || "—")];
-  if (type === "inc_types") return [esc(row.name), `${Number(row.rate || 0)}%`, Number(row.active) ? "نشط" : "موقوف", Number(row.is_default) ? "افتراضي" : "—"];
+  if (type === "place_dictionary") return [esc(row.name), row.kind === "foreign" ? "دولة" : "مدينة", esc(row.country || "—"), esc(row.status || "—"), esc(row.aliases || "—")];
+  if (type === "inc_types") return [esc(row.name), `${Number(row.rate || 0)}%`, Number(row.active) ? "نشط" : "موقوف", `${row.payout_cycle === "semimonthly" ? "نصف شهري" : "شهري"} · ${Number(row.payout_cycle_day || 1)}`, Number(row.is_default) ? "افتراضي" : "—"];
   return [esc(row.driver_name || "—"), esc(row.truck_plate || "—"), date(row.from_date), date(row.to_date || ""), esc(row.effective_status || row.status || "—")];
 }
 
@@ -101,7 +108,8 @@ function tableHeaders(type) {
   if (type === "customer_roots") return ["الاسم", "النوع", "الحالة", "ملاحظات"];
   if (type === "accountants") return ["الاسم", "الفرع", "الجوال", "البريد"];
   if (type === "prices") return ["من", "إلى", "السعر", "ملاحظات"];
-  if (type === "inc_types") return ["الاسم", "النسبة", "الحالة", "افتراضي"];
+  if (type === "place_dictionary") return ["الاسم", "النوع", "الدولة", "الحالة", "أسماء بديلة"];
+  if (type === "inc_types") return ["الاسم", "النسبة", "الحالة", "دورة الصرف", "افتراضي"];
   return ["السائق", "الشاحنة", "من", "إلى", "الحالة"];
 }
 

@@ -3,10 +3,23 @@ import { all, batch, bumpCounter, first, nextDocNo, nowIso, run } from "../lib/d
 import { requirePermission, requireUser } from "../lib/auth.js";
 import { audit } from "../lib/audit.js";
 import { dateStr, numberValue, str } from "../lib/validate.js";
+import { orderBy } from "../lib/sort.js";
+import { tripSearchFilter } from "../lib/trip-search.js";
+import { parseStatuses, statusLabel } from "../lib/status.js";
 
 async function getOrder(env, orderNo) {
   const order = await first(env, "SELECT * FROM orders WHERE order_no = ?", orderNo);
   if (!order) throw new HttpError(404, "إذن التوريد غير موجود.", "not_found");
+  const receipts = await all(
+    env,
+    `SELECT r.*, (SELECT COUNT(*) FROM receipt_trips rt WHERE rt.receipt_no = r.receipt_no) AS trips_count
+       FROM receipts r WHERE r.order_no = ? ORDER BY r.date, r.receipt_no`,
+    orderNo
+  );
+  const receivedTotal = receipts.reduce((sum, r) => sum + Number(r.amount || 0), 0);
+  order.received_amount = Math.round(receivedTotal * 100) / 100;
+  order.remaining_amount = Math.max(0, Math.round((Number(order.total || 0) - receivedTotal) * 100) / 100);
+  order.receipts_count = receipts.length;
   const trips = await all(
     env,
     `SELECT t.*, ot.supplied_amount AS allocated_amount, ot.discount AS trip_discount,
@@ -32,6 +45,7 @@ async function getOrder(env, orderNo) {
       supply_mode: Number(trip.allocated_amount || 0) + 0.009 >= Number(trip.supply_amount || 0) ? "كلي" : "جزئي",
       remaining_for_order: Math.max(0, Number(trip.allocated_amount || 0) - Number(trip.received_for_order || 0)),
     })),
+    receipts,
   };
 }
 
@@ -60,11 +74,6 @@ export default function ordersRoutes(router) {
       where.push("(o.order_no LIKE ? OR o.accountant LIKE ? OR o.notes LIKE ?)");
       params.push(`%${q}%`, `%${q}%`, `%${q}%`);
     }
-    const status = url.searchParams.get("status");
-    if (status) {
-      where.push("o.status = ?");
-      params.push(status);
-    }
     const from = url.searchParams.get("from");
     if (from) {
       where.push("o.date >= ?");
@@ -75,42 +84,93 @@ export default function ordersRoutes(router) {
       where.push("o.date <= ?");
       params.push(to);
     }
+    // Counts ignore the status chip itself but respect the other filters, so
+    // the strip keeps showing the number of results for every status.
+    const countWhere = [...where];
+    const countParams = [...params];
+    const statuses = parseStatuses(url).map(statusLabel);
+    if (statuses.length) {
+      where.push(`o.status IN (${statuses.map(() => "?").join(", ")})`);
+      params.push(...statuses);
+    }
     const whereSql = where.length ? `WHERE ${where.join(" AND ")}` : "";
+    const countWhereSql = countWhere.length ? `WHERE ${countWhere.join(" AND ")}` : "";
     const limit = Math.min(500, Math.max(1, Number(url.searchParams.get("limit") || 100)));
     const offset = Math.max(0, Number(url.searchParams.get("offset") || 0));
-    const [items, count] = await Promise.all([
+    const sortOrder = orderBy(url.searchParams.get("sort"), ["o.date", "o.order_no"]);
+    const [items, count, statusRows, totals] = await Promise.all([
       all(
         env,
-        `SELECT o.*, (SELECT COUNT(*) FROM order_trips ot WHERE ot.order_no = o.order_no) AS trips_count
-           FROM orders o ${whereSql} ORDER BY o.date DESC, o.order_no DESC LIMIT ? OFFSET ?`,
+        `SELECT o.*, (SELECT COUNT(*) FROM order_trips ot WHERE ot.order_no = o.order_no) AS trips_count,
+                COALESCE((SELECT SUM(r.amount) FROM receipts r WHERE r.order_no = o.order_no), 0) AS received_amount,
+                MAX(0, COALESCE(o.total, 0) - COALESCE((SELECT SUM(r.amount) FROM receipts r WHERE r.order_no = o.order_no), 0)) AS remaining_amount,
+                (SELECT COUNT(*) FROM receipts r WHERE r.order_no = o.order_no) AS receipts_count
+           FROM orders o ${whereSql} ORDER BY ${sortOrder} LIMIT ? OFFSET ?`,
         ...params,
         limit,
         offset
       ),
       first(env, `SELECT COUNT(*) AS count FROM orders o ${whereSql}`, ...params),
+      all(env, `SELECT COALESCE(NULLIF(o.status, ''), '') AS status, COUNT(*) AS count FROM orders o ${countWhereSql} GROUP BY o.status`, ...countParams),
+      first(
+        env,
+        `SELECT COALESCE(SUM(COALESCE(o.total, 0)), 0) AS total,
+                COALESCE(SUM(COALESCE((SELECT SUM(r.amount) FROM receipts r WHERE r.order_no = o.order_no), 0)), 0) AS received
+           FROM orders o ${whereSql}`,
+        ...params
+      ),
     ]);
-    return ok({ items, total: count?.count || 0 });
+    const counts = { "": 0 };
+    for (const row of statusRows) {
+      counts[row.status || ""] = Number(row.count || 0);
+      counts[""] += Number(row.count || 0);
+    }
+    const totalAmount = Number(totals?.total || 0);
+    const receivedAmount = Number(totals?.received || 0);
+    return ok({
+      items,
+      total: count?.count || 0,
+      counts,
+      summary: {
+        total: totalAmount,
+        received: receivedAmount,
+        remaining: Math.max(0, totalAmount - receivedAmount),
+      },
+    });
   });
 
-  router.get("/api/orders/candidates", async ({ request, env }) => {
+  router.get("/api/orders/candidates", async ({ request, env, url }) => {
     await requireUser(env, request);
+    const sortOrder = orderBy(url.searchParams.get("sort"), ["t.date", "t.id"]);
+    const where = [
+      "t.approval_status = 'معتمد'",
+      "COALESCE(t.trip_status, '') != 'ملغاة'",
+      "COALESCE(t.client_type, '') != 'خاص بالشركة'",
+      "COALESCE(t.supply_amount, 0) - COALESCE((SELECT SUM(rt.received_amount) FROM receipt_trips rt WHERE rt.trip_id = t.id), 0) > 0.009",
+      `NOT EXISTS (
+        SELECT 1 FROM order_trips ot
+        JOIN orders o ON o.order_no = ot.order_no
+        WHERE ot.trip_id = t.id AND o.status IN ('بانتظار الاستلام', 'استلام جزئي')
+      )`,
+    ];
+    const params = [];
+    const q = String(url.searchParams.get("q") || "").trim();
+    if (q) {
+      const search = tripSearchFilter(q, "t");
+      where.push(search.sql);
+      params.push(...search.params);
+    }
     const items = await all(
       env,
-      `SELECT t.*, d.name AS driver_name, tr.plate AS truck_plate,
+      `SELECT t.*, d.name AS driver_name, tr.plate AS truck_plate, c.name AS customer_name,
               COALESCE((SELECT SUM(rt.received_amount) FROM receipt_trips rt WHERE rt.trip_id = t.id), 0) AS received_amount
          FROM trips t
          LEFT JOIN drivers d ON d.id = t.driver_id
          LEFT JOIN trucks tr ON tr.id = t.truck_id
-        WHERE t.approval_status = 'معتمد'
-          AND COALESCE(t.trip_status, '') != 'ملغاة'
-          AND COALESCE(t.client_type, '') != 'خاص بالشركة'
-          AND COALESCE(t.supply_amount, 0) - COALESCE((SELECT SUM(rt.received_amount) FROM receipt_trips rt WHERE rt.trip_id = t.id), 0) > 0.009
-          AND NOT EXISTS (
-            SELECT 1 FROM order_trips ot
-            JOIN orders o ON o.order_no = ot.order_no
-            WHERE ot.trip_id = t.id AND o.status IN ('بانتظار الاستلام', 'استلام جزئي')
-          )
-        ORDER BY t.date, t.id LIMIT 300`
+         LEFT JOIN customers c ON c.id = t.customer_id
+        WHERE ${where.join(" AND ")}
+        ORDER BY ${sortOrder} LIMIT 300`,
+      ...params
     );
     return ok({
       items: items.map((trip) => ({

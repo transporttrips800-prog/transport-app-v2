@@ -7,12 +7,40 @@ export const state = {
   settings: {},
 };
 
+// Must stay in sync with PROGRAMMER_ONLY_PERMISSIONS on the Worker.
+export const PROGRAMMER_ONLY_PERMISSIONS = new Set([
+  "programmerPanel",
+  "dbReset",
+  "manageProgrammer",
+  "viewProgrammerAudit",
+]);
+
+export function isProgrammer() {
+  return Boolean(state.user?.is_programmer) || (state.permissions || []).includes("*");
+}
+
 export function hasPerm(permission) {
-  return state.permissions.includes("*") || state.permissions.includes(permission);
+  if (!permission) return true;
+  const permissions = state.permissions || [];
+  if (permissions.includes("*")) return true;
+  // Full administration covers every normal permission, never the hidden
+  // programmer-only permissions.
+  if (PROGRAMMER_ONLY_PERMISSIONS.has(permission)) return false;
+  return permissions.includes("admin") || permissions.includes(permission);
+}
+
+export function hasAnyPerm(permissions) {
+  if (!permissions) return true;
+  const list = Array.isArray(permissions) ? permissions : [permissions];
+  return list.some((permission) => hasPerm(permission));
 }
 
 export function isAdmin() {
-  return hasPerm("admin") || String(state.user?.role || "") === "مدير";
+  return hasPerm("admin");
+}
+
+export function canAccessAdmin() {
+  return hasPerm("admin") || hasPerm("adminPanel");
 }
 
 export function resetState() {

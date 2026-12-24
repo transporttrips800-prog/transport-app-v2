@@ -1,5 +1,6 @@
 import { HttpError, cookie, clearCookie, getCookie } from "./http.js";
 import { first, run, nowIso } from "./db.js";
+import { PROGRAMMER_ONLY_PERMISSIONS } from "./permissions.js";
 
 const SESSION_DAYS = 7;
 const COOKIE = "sid";
@@ -117,23 +118,55 @@ export async function requireUser(env, request) {
   return user;
 }
 
+export function isProgrammer(user) {
+  if (!user) return false;
+  return Number(user.is_programmer) === 1;
+}
+
 export async function permissionsFor(env, user) {
-  if (String(user.role || "") === "مدير") return ["*"];
+  // The hidden programmer account always receives every current and future
+  // permission through the wildcard. Normal users inherit their level, while
+  // the "admin" permission below covers only non-programmer permissions.
+  if (isProgrammer(user)) return ["*"];
   const level = await first(env, "SELECT permissions FROM levels WHERE name = ?", user.role);
-  return String(level?.permissions || "")
+  const raw = String(level?.permissions || "")
     .split(",")
     .map((x) => x.trim())
-    .filter(Boolean);
+    .filter((x) => x && x !== "*");
+  // Legacy: receiptAdd was replaced by the independent receiptReceive
+  // permission. Existing accountant/manager levels keep receive access until
+  // the level is next saved.
+  const out = raw.includes("receiptAdd") && !raw.includes("receiptReceive")
+    ? [...raw, "receiptReceive"]
+    : raw;
+  return [...new Set(out)];
 }
 
 export function can(permissions, permission) {
-  return permissions.includes("*") || permissions.includes(permission);
+  if (!permission) return true;
+  if (permissions.includes("*")) return true;
+  if (PROGRAMMER_ONLY_PERMISSIONS.has(permission)) return false;
+  return permissions.includes("admin") || permissions.includes(permission);
+}
+
+export function canAny(permissions, required = []) {
+  const list = Array.isArray(required) ? required : [required];
+  return list.some((permission) => can(permissions, permission));
 }
 
 export async function requirePermission(env, request, permission) {
   const user = await requireUser(env, request);
   const permissions = await permissionsFor(env, user);
   if (!can(permissions, permission)) {
+    throw new HttpError(403, "لا تملك صلاحية لهذا الإجراء.", "forbidden");
+  }
+  return { user, permissions };
+}
+
+export async function requireAnyPermission(env, request, required = []) {
+  const user = await requireUser(env, request);
+  const permissions = await permissionsFor(env, user);
+  if (!canAny(permissions, required)) {
     throw new HttpError(403, "لا تملك صلاحية لهذا الإجراء.", "forbidden");
   }
   return { user, permissions };
@@ -153,6 +186,7 @@ export function safeUser(user) {
     status: user.status || "",
     default_rate: user.default_rate || 0,
     notes: user.notes || "",
+    is_programmer: isProgrammer(user),
   };
 }
 

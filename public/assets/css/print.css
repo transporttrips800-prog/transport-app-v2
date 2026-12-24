@@ -36,20 +36,31 @@ h1, h2, h3, h4, p { margin-top: 0; }
 /* Toolbar is only shown on screen. */
 .print-toolbar {
   position: sticky; top: 0; z-index: 20;
-  display: flex; align-items: center; justify-content: space-between; gap: 16px;
+  display: flex; align-items: center; justify-content: space-between; gap: 12px 16px;
+  flex-wrap: wrap;
   padding: 12px 20px;
   background: rgba(255, 255, 255, .96);
   border-bottom: 1px solid var(--line-soft);
   backdrop-filter: blur(10px);
 }
-.toolbar-brand { display: flex; align-items: center; gap: 10px; }
+.toolbar-brand { display: flex; align-items: center; gap: 10px; min-width: 0; }
 .toolbar-brand strong { display: block; font-size: .94rem; }
 .toolbar-brand small { color: var(--muted); font-size: .76rem; }
 .toolbar-mark {
   width: 36px; height: 36px; border-radius: 11px; display: grid; place-items: center;
   color: #fff; font-weight: 800; background: linear-gradient(135deg, var(--brand), #0e7b73);
 }
-.toolbar-actions { display: flex; gap: 8px; }
+.toolbar-actions { display: flex; align-items: center; justify-content: flex-end; gap: 8px; flex-wrap: wrap; }
+.page-nav { display: flex; align-items: center; justify-content: center; gap: 5px; flex-wrap: wrap; }
+.page-nav[hidden] { display: none; }
+.page-nav-btn { padding: 6px 10px; font-size: .78rem; white-space: nowrap; }
+.page-nav-btn:disabled { opacity: .45; cursor: not-allowed; filter: none; }
+.page-indicator {
+  display: inline-flex; align-items: center; gap: 4px; padding: 5px 10px;
+  border: 1px solid var(--line-soft); border-radius: 999px; background: var(--brand-soft);
+  color: #0b4f4f; font-size: .78rem; font-weight: 700; white-space: nowrap;
+}
+.page-indicator strong { font-variant-numeric: tabular-nums; direction: ltr; }
 
 .btn {
   border: 1px solid transparent; border-radius: 9px; padding: 8px 16px;
@@ -73,6 +84,19 @@ h1, h2, h3, h4, p { margin-top: 0; }
   display: flex;
   flex-direction: column;
   overflow: hidden;
+}
+/* During pagination the paper size must stay fixed even on narrow previews,
+   otherwise rows would be measured against an unbounded height and clipped
+   when printed. */
+#pages.pages-measuring .page {
+  width: var(--page-w) !important;
+  height: var(--page-h) !important;
+  overflow: hidden;
+}
+/* Preview pagination: only the selected page is visible on screen, while all
+   pages remain in the document for @media print. */
+@media screen {
+  .page.preview-page-hidden { display: none; }
 }
 .phead { flex: 0 0 auto; }
 .pbody { flex: 1 1 auto; min-height: 0; overflow: hidden; }
@@ -140,6 +164,10 @@ th { background: #e8f2f2; font-weight: 700; color: #123; font-size: max(8px, cal
 tbody tr:nth-child(even) td { background: #f7fafb; }
 td.num, th.num { direction: ltr; text-align: left; font-variant-numeric: tabular-nums; white-space: nowrap; }
 table.compact td, table.compact th { padding: 3px 5px; }
+/* Accounting statement: keep the description column compact and leave a little
+   extra space on both sides of the table without changing the saved margins. */
+table.accounting-statement-table { width: 96%; margin-inline: auto; table-layout: fixed; }
+table.accounting-statement-table th, table.accounting-statement-table td { padding-inline: 5px; }
 tfoot td { background: #eaf3f3 !important; font-weight: 800; }
 
 .totals {
@@ -201,8 +229,14 @@ tfoot td { background: #eaf3f3 !important; font-weight: 800; }
 @media screen and (min-width: 1300px) {
   #print-root { zoom: 1.08; }
 }
+@media screen and (max-width: 1180px) {
+  #print-root { zoom: .84; }
+}
 
 @media (max-width: 860px) {
+  .print-toolbar { padding: 10px 12px; }
+  .toolbar-actions { width: 100%; justify-content: flex-start; }
+  .page-nav { width: 100%; justify-content: flex-start; }
   #print-root { padding: 8px 0 26px; }
   .page { width: 100%; height: auto; min-height: 0; box-shadow: none; padding: 14px; }
   .pbody { overflow: visible; }
@@ -215,7 +249,8 @@ tfoot td { background: #eaf3f3 !important; font-weight: 800; }
   html, body { background: #fff; margin: 0; padding: 0; }
   .no-print, .print-toolbar { display: none !important; }
   #print-root { padding: 0; zoom: 1 !important; }
-  .page {
+  .page, .page.preview-page-hidden {
+    display: flex !important;
     margin: 0; box-shadow: none; page-break-after: always; break-after: page;
   }
   .page:last-child { page-break-after: auto; break-after: auto; }

@@ -4,7 +4,7 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>طباعة المستند</title>
-  <link rel="stylesheet" href="./assets/css/print.css">
+  <link rel="stylesheet" href="./assets/css/print.css?v=20261224a">
 </head>
 <body>
   <div class="print-toolbar no-print">
@@ -16,6 +16,13 @@
       </div>
     </div>
     <div class="toolbar-actions">
+      <div class="page-nav no-print" id="page-nav" role="group" aria-label="التنقل بين صفحات المعاينة" hidden>
+        <button class="btn btn-ghost page-nav-btn" type="button" id="page-first" title="أول صفحة" aria-label="أول صفحة" disabled>الأولى</button>
+        <button class="btn btn-ghost page-nav-btn" type="button" id="page-prev" title="الصفحة السابقة" aria-label="الصفحة السابقة" disabled>السابقة</button>
+        <span class="page-indicator" id="page-indicator" aria-live="polite">صفحة <strong id="page-current">1</strong> من <strong id="page-total">1</strong></span>
+        <button class="btn btn-ghost page-nav-btn" type="button" id="page-next" title="الصفحة التالية" aria-label="الصفحة التالية" disabled>التالية</button>
+        <button class="btn btn-ghost page-nav-btn" type="button" id="page-last" title="آخر صفحة" aria-label="آخر صفحة" disabled>الأخيرة</button>
+      </div>
       <button class="btn btn-primary" type="button" id="do-print">طباعة</button>
       <button class="btn btn-ghost" type="button" id="do-close">إغلاق</button>
     </div>
@@ -28,6 +35,6 @@
       </div>
     </div>
   </main>
-  <script type="module" src="./assets/js/print.js"></script>
+  <script type="module" src="./assets/js/print.js?v=20261224a"></script>
 </body>
 </html>

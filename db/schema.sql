@@ -15,6 +15,7 @@ CREATE TABLE IF NOT EXISTS users (
   manager_id INTEGER,
   driver_id INTEGER,
   status TEXT NOT NULL DEFAULT 'نشط',
+  is_programmer INTEGER NOT NULL DEFAULT 0,
   password_hash TEXT NOT NULL,
   salt TEXT NOT NULL,
   password_algo TEXT NOT NULL DEFAULT 'sha256',
@@ -117,6 +118,8 @@ CREATE TABLE IF NOT EXISTS inc_types (
   active INTEGER DEFAULT 1,
   is_default INTEGER DEFAULT 0,
   sort_order INTEGER DEFAULT 0,
+  payout_cycle TEXT DEFAULT 'monthly',
+  payout_cycle_day INTEGER DEFAULT 1,
   notes TEXT DEFAULT ''
 );
 
@@ -189,6 +192,13 @@ CREATE TABLE IF NOT EXISTS trips (
   fixed_client_type TEXT,
   supervisor TEXT DEFAULT '',
   manager TEXT DEFAULT '',
+  trip_category TEXT DEFAULT 'داخلي',
+  commission_amount REAL DEFAULT 0,
+  agent_name TEXT DEFAULT '',
+  from_place_kind TEXT DEFAULT 'domestic',
+  to_place_kind TEXT DEFAULT 'domestic',
+  places_pending INTEGER DEFAULT 0,
+  approval_snapshot TEXT DEFAULT '',
   notes TEXT DEFAULT '',
   created_by TEXT DEFAULT '',
   created_at TEXT DEFAULT CURRENT_TIMESTAMP,
@@ -238,6 +248,9 @@ CREATE TABLE IF NOT EXISTS vouchers (
   trip_count INTEGER DEFAULT 0,
   settlement_count INTEGER DEFAULT 0,
   carried_diff REAL DEFAULT 0,
+  gross_total REAL DEFAULT 0,
+  deductions_total REAL DEFAULT 0,
+  cycle_label TEXT DEFAULT '',
   status TEXT DEFAULT 'بانتظار الصرف',
   paid_at TEXT DEFAULT '',
   paid_by TEXT DEFAULT '',
@@ -266,6 +279,9 @@ CREATE TABLE IF NOT EXISTS incentive_diffs (
   diff_type TEXT DEFAULT '',
   status TEXT DEFAULT '',
   notes TEXT DEFAULT '',
+  settled_voucher_no TEXT DEFAULT '',
+  settled_at TEXT DEFAULT '',
+  settlement_voucher_no TEXT DEFAULT '',
   created_at TEXT DEFAULT CURRENT_TIMESTAMP
 );
 
@@ -283,6 +299,10 @@ CREATE TABLE IF NOT EXISTS expenses (
   driver_id INTEGER,
   scope TEXT DEFAULT '',
   borne_by TEXT DEFAULT '',
+  reimbursement_status TEXT DEFAULT '',
+  reimbursed_amount REAL DEFAULT 0,
+  reimbursed_date TEXT DEFAULT '',
+  customer_collected INTEGER DEFAULT 0,
   notes TEXT DEFAULT '',
   created_by TEXT DEFAULT '',
   created_at TEXT DEFAULT CURRENT_TIMESTAMP
@@ -345,10 +365,13 @@ CREATE TABLE IF NOT EXISTS audit (
   operation TEXT DEFAULT '',
   ref TEXT DEFAULT '',
   details TEXT DEFAULT '',
+  actor_user_id INTEGER,
+  actor_is_programmer INTEGER NOT NULL DEFAULT 0,
   created_at TEXT DEFAULT CURRENT_TIMESTAMP
 );
 CREATE INDEX IF NOT EXISTS idx_audit_created ON audit(created_at);
 CREATE INDEX IF NOT EXISTS idx_audit_type ON audit(type);
+CREATE INDEX IF NOT EXISTS idx_audit_actor_programmer ON audit(actor_is_programmer);
 
 CREATE TABLE IF NOT EXISTS wa_templates (
   type TEXT PRIMARY KEY,
@@ -366,6 +389,194 @@ CREATE TABLE IF NOT EXISTS legacy_records (
   PRIMARY KEY (collection, id)
 );
 
+-- 2026-12-15 feature additions: places, incentives, damages, audit.
+CREATE TABLE IF NOT EXISTS place_dictionary (
+  id INTEGER PRIMARY KEY,
+  name TEXT NOT NULL,
+  normalized TEXT NOT NULL,
+  kind TEXT NOT NULL DEFAULT 'domestic',
+  country TEXT DEFAULT '',
+  status TEXT DEFAULT 'معتمد',
+  aliases TEXT DEFAULT '',
+  usage_count INTEGER DEFAULT 0,
+  created_by TEXT DEFAULT '',
+  created_at TEXT DEFAULT CURRENT_TIMESTAMP,
+  updated_at TEXT DEFAULT CURRENT_TIMESTAMP
+);
+CREATE UNIQUE INDEX IF NOT EXISTS idx_place_dictionary_norm_kind ON place_dictionary(normalized, kind);
+
+CREATE TABLE IF NOT EXISTS incentive_rules (
+  id INTEGER PRIMARY KEY,
+  beneficiary_type TEXT NOT NULL,
+  inc_type TEXT DEFAULT '*',
+  name TEXT DEFAULT '',
+  category TEXT DEFAULT 'all',
+  rate REAL DEFAULT 0,
+  base_mode TEXT DEFAULT '',
+  active INTEGER DEFAULT 1,
+  effective_from TEXT NOT NULL,
+  effective_to TEXT DEFAULT '',
+  payout_cycle TEXT DEFAULT '',
+  cycle_day INTEGER DEFAULT 1,
+  notes TEXT DEFAULT '',
+  created_by TEXT DEFAULT '',
+  created_at TEXT DEFAULT CURRENT_TIMESTAMP,
+  updated_at TEXT DEFAULT CURRENT_TIMESTAMP
+);
+CREATE UNIQUE INDEX IF NOT EXISTS idx_incentive_rules_version ON incentive_rules(beneficiary_type, inc_type, category, effective_from);
+
+CREATE TABLE IF NOT EXISTS damage_claims (
+  id INTEGER PRIMARY KEY,
+  claim_no TEXT NOT NULL UNIQUE,
+  date TEXT NOT NULL,
+  trip_id INTEGER,
+  customer_id INTEGER,
+  driver_id INTEGER,
+  description TEXT DEFAULT '',
+  total_amount REAL DEFAULT 0,
+  company_share REAL DEFAULT 0,
+  driver_share REAL DEFAULT 0,
+  status TEXT DEFAULT 'بانتظار الاعتماد',
+  installments_count INTEGER DEFAULT 1,
+  paid_amount REAL DEFAULT 0,
+  remaining_amount REAL DEFAULT 0,
+  borne_by TEXT DEFAULT '',
+  notes TEXT DEFAULT '',
+  created_by TEXT DEFAULT '',
+  approved_by TEXT DEFAULT '',
+  approved_at TEXT DEFAULT '',
+  created_at TEXT DEFAULT CURRENT_TIMESTAMP,
+  updated_at TEXT DEFAULT CURRENT_TIMESTAMP
+);
+CREATE INDEX IF NOT EXISTS idx_damage_claims_driver ON damage_claims(driver_id);
+
+CREATE TABLE IF NOT EXISTS damage_installments (
+  id INTEGER PRIMARY KEY,
+  claim_id INTEGER NOT NULL,
+  seq INTEGER DEFAULT 1,
+  amount REAL DEFAULT 0,
+  status TEXT DEFAULT 'مستحق',
+  voucher_no TEXT DEFAULT '',
+  deducted_at TEXT DEFAULT '',
+  notes TEXT DEFAULT '',
+  created_at TEXT DEFAULT CURRENT_TIMESTAMP
+);
+CREATE INDEX IF NOT EXISTS idx_damage_installments_claim ON damage_installments(claim_id);
+
+CREATE TABLE IF NOT EXISTS voucher_adjustments (
+  id INTEGER PRIMARY KEY,
+  voucher_no TEXT NOT NULL,
+  kind TEXT NOT NULL,
+  ref_id INTEGER,
+  claim_id INTEGER,
+  description TEXT DEFAULT '',
+  amount REAL DEFAULT 0,
+  notes TEXT DEFAULT '',
+  created_at TEXT DEFAULT CURRENT_TIMESTAMP
+);
+CREATE INDEX IF NOT EXISTS idx_voucher_adjustments_voucher ON voucher_adjustments(voucher_no);
+
+CREATE TABLE IF NOT EXISTS settlement_vouchers (
+  id INTEGER PRIMARY KEY,
+  voucher_no TEXT NOT NULL UNIQUE,
+  date TEXT NOT NULL,
+  settlement_type TEXT DEFAULT '',
+  driver_id INTEGER,
+  amount REAL DEFAULT 0,
+  reference TEXT DEFAULT '',
+  description TEXT DEFAULT '',
+  notes TEXT DEFAULT '',
+  status TEXT DEFAULT 'مسجل',
+  created_by TEXT DEFAULT '',
+  created_at TEXT DEFAULT CURRENT_TIMESTAMP
+);
+
+CREATE TABLE IF NOT EXISTS audit_notes (
+  id INTEGER PRIMARY KEY,
+  finding_key TEXT NOT NULL,
+  family TEXT DEFAULT '',
+  level TEXT DEFAULT '',
+  note TEXT DEFAULT '',
+  status TEXT DEFAULT 'ملاحظة',
+  created_by TEXT DEFAULT '',
+  created_at TEXT DEFAULT CURRENT_TIMESTAMP
+);
+CREATE INDEX IF NOT EXISTS idx_audit_notes_finding ON audit_notes(finding_key);
+
+CREATE TABLE IF NOT EXISTS audit_settlements (
+  id INTEGER PRIMARY KEY,
+  settlement_no TEXT NOT NULL UNIQUE,
+  date TEXT NOT NULL,
+  finding_key TEXT DEFAULT '',
+  family TEXT DEFAULT '',
+  ref TEXT DEFAULT '',
+  description TEXT DEFAULT '',
+  debit_account TEXT DEFAULT '',
+  credit_account TEXT DEFAULT '',
+  amount REAL DEFAULT 0,
+  notes TEXT DEFAULT '',
+  status TEXT DEFAULT 'مسجل',
+  created_by TEXT DEFAULT '',
+  created_at TEXT DEFAULT CURRENT_TIMESTAMP
+);
+
+-- Defaults for places and incentive rules (idempotent).
+INSERT OR IGNORE INTO place_dictionary (name, normalized, kind, country, status) VALUES
+  ('جدة', 'جده', 'domestic', 'السعودية', 'معتمد'),
+  ('الرياض', 'الرياض', 'domestic', 'السعودية', 'معتمد'),
+  ('الدمام', 'الدمام', 'domestic', 'السعودية', 'معتمد'),
+  ('المدينة', 'المدينه', 'domestic', 'السعودية', 'معتمد'),
+  ('مكة', 'مكه', 'domestic', 'السعودية', 'معتمد'),
+  ('الطائف', 'الطايف', 'domestic', 'السعودية', 'معتمد'),
+  ('القصيم', 'القصيم', 'domestic', 'السعودية', 'معتمد'),
+  ('بريدة', 'بريده', 'domestic', 'السعودية', 'معتمد'),
+  ('عنيزة', 'عنيزه', 'domestic', 'السعودية', 'معتمد'),
+  ('حائل', 'حايل', 'domestic', 'السعودية', 'معتمد'),
+  ('الخرج', 'الخرج', 'domestic', 'السعودية', 'معتمد'),
+  ('سدير', 'سدير', 'domestic', 'السعودية', 'معتمد'),
+  ('رابغ', 'رابغ', 'domestic', 'السعودية', 'معتمد'),
+  ('ينبع', 'ينبع', 'domestic', 'السعودية', 'معتمد'),
+  ('الجبيل', 'الجبيل', 'domestic', 'السعودية', 'معتمد'),
+  ('صعبر', 'صعبر', 'domestic', 'السعودية', 'معتمد'),
+  ('أبها', 'ابها', 'domestic', 'السعودية', 'معتمد'),
+  ('تبوك', 'تبوك', 'domestic', 'السعودية', 'معتمد'),
+  ('نجران', 'نجران', 'domestic', 'السعودية', 'معتمد'),
+  ('جيزان', 'جيزان', 'domestic', 'السعودية', 'معتمد'),
+  ('الأحساء', 'الاحساء', 'domestic', 'السعودية', 'معتمد'),
+  ('الهفوف', 'الهفوف', 'domestic', 'السعودية', 'معتمد'),
+  ('الجوف', 'الجوف', 'domestic', 'السعودية', 'معتمد'),
+  ('سكاكا', 'سكاكا', 'domestic', 'السعودية', 'معتمد'),
+  ('عرعر', 'عرعر', 'domestic', 'السعودية', 'معتمد'),
+  ('الباحة', 'الباحه', 'domestic', 'السعودية', 'معتمد'),
+  ('الكويت', 'الكويت', 'foreign', 'الكويت', 'معتمد'),
+  ('قطر', 'قطر', 'foreign', 'قطر', 'معتمد'),
+  ('الإمارات', 'الامارات', 'foreign', 'الإمارات', 'معتمد'),
+  ('البحرين', 'البحرين', 'foreign', 'البحرين', 'معتمد'),
+  ('عمان', 'عمان', 'foreign', 'عمان', 'معتمد'),
+  ('الأردن', 'الاردن', 'foreign', 'الأردن', 'معتمد'),
+  ('العراق', 'العراق', 'foreign', 'العراق', 'معتمد'),
+  ('مصر', 'مصر', 'foreign', 'مصر', 'معتمد'),
+  ('سوريا', 'سوريا', 'foreign', 'سوريا', 'معتمد'),
+  ('لبنان', 'لبنان', 'foreign', 'لبنان', 'معتمد'),
+  ('اليمن', 'اليمن', 'foreign', 'اليمن', 'معتمد');
+
+INSERT OR IGNORE INTO incentive_rules
+  (beneficiary_type, inc_type, name, category, rate, base_mode, active, effective_from, payout_cycle, cycle_day, notes)
+SELECT 'driver', it.name, it.name, 'all', COALESCE(it.rate, 0), 'after_expenses_commission', COALESCE(it.active, 1),
+       '2026-01-01T00:00:00.000Z', COALESCE(it.payout_cycle, 'monthly'), COALESCE(it.payout_cycle_day, 1), 'قاعدة افتراضية مشتقة من نوع الحافز'
+  FROM inc_types it;
+
+INSERT OR IGNORE INTO incentive_rules
+  (beneficiary_type, inc_type, name, category, rate, base_mode, active, effective_from, payout_cycle, cycle_day, notes)
+SELECT 'supervisor', '*', 'حافز المشرف', 'all',
+       CAST(COALESCE((SELECT value FROM settings WHERE key = 'نسبة_المشرف'), '0') AS REAL),
+       'after_driver', 1, '2026-01-01T00:00:00.000Z', 'monthly', 1, 'قاعدة افتراضية'
+
+UNION ALL
+SELECT 'manager', '*', 'حافز المدير', 'all',
+       CAST(COALESCE((SELECT value FROM settings WHERE key = 'نسبة_المدير'), '0') AS REAL),
+       'after_supervisor', 1, '2026-01-01T00:00:00.000Z', 'monthly', 1, 'قاعدة افتراضية';
+
 -- Defaults for the new administration screens. Existing values are kept.
 INSERT OR IGNORE INTO settings (key, value, notes) VALUES
   ('حقوق_النشر', 'جميع الحقوق محفوظة — شركة ثمان مائة لصناعة الورق', 'تظهر في الواجهة وتذييل المطبوعات'),
@@ -378,3 +589,58 @@ INSERT OR IGNORE INTO settings (key, value, notes) VALUES
   ('اعلان_مفعل', '1', '1 لتفعيل شريط الإعلانات'),
   ('اعلان_سرعة', '28', 'مدة الحركة بالثواني (كلما زاد الرقم كانت أبطأ)'),
   ('اعلان_لون', '#0f766e', 'لون خلفية شريط الإعلانات');
+
+-- Feature block: announcements, targeted messages, trip settlement
+CREATE TABLE IF NOT EXISTS announcements (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  text TEXT NOT NULL,
+  start_at TEXT DEFAULT '',
+  end_at TEXT DEFAULT '',
+  enabled INTEGER NOT NULL DEFAULT 1,
+  audience TEXT DEFAULT 'all',
+  speed INTEGER DEFAULT 28,
+  color TEXT DEFAULT '#0f766e',
+  created_by TEXT DEFAULT '',
+  created_at TEXT DEFAULT CURRENT_TIMESTAMP,
+  updated_at TEXT DEFAULT CURRENT_TIMESTAMP
+);
+CREATE TABLE IF NOT EXISTS messages (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  title TEXT NOT NULL,
+  body TEXT NOT NULL,
+  priority TEXT NOT NULL DEFAULT 'normal',
+  link TEXT DEFAULT '',
+  created_by INTEGER,
+  created_by_name TEXT DEFAULT '',
+  created_at TEXT DEFAULT CURRENT_TIMESTAMP
+);
+CREATE TABLE IF NOT EXISTS message_recipients (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  message_id INTEGER NOT NULL,
+  user_id INTEGER NOT NULL,
+  read_at TEXT DEFAULT '',
+  replied_at TEXT DEFAULT '',
+  reply_text TEXT DEFAULT '',
+  ack_at TEXT DEFAULT '',
+  ack_text TEXT DEFAULT '',
+  created_at TEXT DEFAULT CURRENT_TIMESTAMP,
+  UNIQUE(message_id, user_id)
+);
+CREATE INDEX IF NOT EXISTS idx_message_recipients_user ON message_recipients(user_id);
+CREATE INDEX IF NOT EXISTS idx_message_recipients_message ON message_recipients(message_id);
+CREATE TABLE IF NOT EXISTS trip_settlements (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  trip_id INTEGER NOT NULL,
+  settlement_type TEXT NOT NULL,
+  amount REAL NOT NULL DEFAULT 0,
+  category TEXT DEFAULT '',
+  reason TEXT DEFAULT '',
+  notes TEXT DEFAULT '',
+  active INTEGER NOT NULL DEFAULT 1,
+  expense_id INTEGER,
+  closed_by TEXT DEFAULT '',
+  closed_at TEXT NOT NULL,
+  reverted_by TEXT DEFAULT '',
+  reverted_at TEXT DEFAULT ''
+);
+CREATE INDEX IF NOT EXISTS idx_trip_settlements_trip ON trip_settlements(trip_id);

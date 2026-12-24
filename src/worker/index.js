@@ -15,6 +15,13 @@ import adminRefsRoutes from "./routes/admin-refs.js";
 import oilRoutes from "./routes/oil.js";
 import expensesRoutes from "./routes/expenses.js";
 import notificationsRoutes from "./routes/notifications.js";
+import announcementsRoutes from "./routes/announcements.js";
+import messagesRoutes from "./routes/messages.js";
+import placesRoutes from "./routes/places.js";
+import incentiveRulesRoutes from "./routes/incentive-rules.js";
+import damagesRoutes from "./routes/damages.js";
+import reconciliationRoutes from "./routes/reconciliation.js";
+import programmerRoutes from "./routes/programmer.js";
 
 const router = new Router();
 router.get("/api/health", async () => json({ ok: true, app: "transport-v2", time: new Date().toISOString() }));
@@ -31,8 +38,15 @@ waRoutes(router);
 oilRoutes(router);
 expensesRoutes(router);
 notificationsRoutes(router);
+announcementsRoutes(router);
+messagesRoutes(router);
+placesRoutes(router);
+incentiveRulesRoutes(router);
+damagesRoutes(router);
+reconciliationRoutes(router);
 adminRoutes(router);
 adminRefsRoutes(router);
+programmerRoutes(router);
 
 export default {
   async fetch(request, env, ctx) {

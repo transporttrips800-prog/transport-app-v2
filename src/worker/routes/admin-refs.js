@@ -1,7 +1,10 @@
 import { HttpError, ok, readJson, requireSameOrigin } from "../lib/http.js";
 import { all, first, nextId, nowIso, run } from "../lib/db.js";
-import { requirePermission } from "../lib/auth.js";
+import { isProgrammer, requireAnyPermission, requirePermission } from "../lib/auth.js";
 import { audit } from "../lib/audit.js";
+import { NORMAL_PERMISSIONS } from "../lib/permissions.js";
+
+const ASSIGNABLE_PERMISSIONS = new Set(NORMAL_PERMISSIONS);
 
 function str(value, max = 1000) {
   return String(value ?? "").trim().slice(0, max);
@@ -111,9 +114,23 @@ const REFS = {
       active: { type: "bool", default: 1 },
       is_default: { type: "bool", default: 0 },
       sort_order: { type: "int", default: 0 },
+      payout_cycle: { type: "str", max: 20, default: "monthly" },
+      payout_cycle_day: { type: "int", default: 1 },
       notes: { type: "str", max: 1000 },
     },
     dependencies: [{ table: "trips", column: "incentive_type", label: "رحلات", value: "name" }],
+  },
+  place_dictionary: {
+    table: "place_dictionary",
+    label: "قاموس الأماكن",
+    fields: {
+      name: { type: "str", required: true, max: 200 },
+      kind: { type: "str", max: 20, default: "domestic" },
+      country: { type: "str", max: 100 },
+      status: { type: "str", max: 20, default: "معتمد" },
+      aliases: { type: "str", max: 500 },
+    },
+    dependencies: [],
   },
   assignments: {
     table: "assignments",
@@ -140,12 +157,17 @@ function coerce(spec, value) {
 }
 
 function normalizePermissions(value) {
-  if (Array.isArray(value)) return value.map((x) => String(x).trim()).filter(Boolean).join(",");
-  return String(value ?? "").split(",").map((x) => x.trim()).filter(Boolean).join(",");
+  const list = (Array.isArray(value)
+    ? value.map((x) => String(x).trim())
+    : String(value ?? "").split(",").map((x) => x.trim()))
+    .map((item) => item === "receiptAdd" ? "receiptReceive" : item);
+  // Only normal, assignable permissions from the catalog are stored. This
+  // blocks wildcard "*" and programmer-only keys even through direct API calls.
+  return [...new Set(list.filter((item) => ASSIGNABLE_PERMISSIONS.has(item)))].join(",");
 }
 
-async function requireAdmin(env, request) {
-  return await requirePermission(env, request, "admin");
+async function requireAdmin(env, request, permission) {
+  return await requirePermission(env, request, permission);
 }
 
 async function listRows(env, type) {
@@ -188,10 +210,11 @@ async function listRows(env, type) {
 
 export default function adminRefsRoutes(router) {
   router.get("/api/admin/levels", async ({ request, env }) => {
-    await requireAdmin(env, request);
+    const { user } = await requireAdmin(env, request, "adminLevels");
+    const userFilter = isProgrammer(user) ? "" : " AND COALESCE(u.is_programmer, 0) = 0";
     const levels = await all(
       env,
-      `SELECT l.*, (SELECT COUNT(*) FROM users u WHERE u.role = l.name) AS users_count
+      `SELECT l.*, (SELECT COUNT(*) FROM users u WHERE u.role = l.name${userFilter}) AS users_count
          FROM levels l ORDER BY l.name`
     );
     return ok({ levels });
@@ -199,7 +222,7 @@ export default function adminRefsRoutes(router) {
 
   router.post("/api/admin/levels", async ({ request, env }) => {
     requireSameOrigin(request);
-    const { user } = await requireAdmin(env, request);
+    const { user } = await requireAdmin(env, request, "adminLevels");
     const body = await readJson(request);
     const name = str(body.name, 50);
     if (!name) throw new HttpError(400, "اسم المستوى مطلوب.", "validation");
@@ -216,7 +239,7 @@ export default function adminRefsRoutes(router) {
 
   router.patch("/api/admin/levels/:name", async ({ request, env, params }) => {
     requireSameOrigin(request);
-    const { user } = await requireAdmin(env, request);
+    const { user } = await requireAdmin(env, request, "adminLevels");
     const current = await first(env, "SELECT * FROM levels WHERE name = ?", params.name);
     if (!current) throw new HttpError(404, "المستوى غير موجود.", "not_found");
     const body = await readJson(request);
@@ -225,6 +248,14 @@ export default function adminRefsRoutes(router) {
     if (name !== current.name) {
       const exists = await first(env, "SELECT name FROM levels WHERE name = ?", name);
       if (exists) throw new HttpError(400, "اسم المستوى مستخدم بالفعل.", "duplicate");
+      const programmer = await first(
+        env,
+        "SELECT id FROM users WHERE role = ? AND COALESCE(is_programmer, 0) = 1 LIMIT 1",
+        current.name
+      );
+      if (programmer) {
+        throw new HttpError(403, "لا يمكن تغيير اسم المستوى المرتبط بحساب المبرمج المحمي.", "protected_user");
+      }
       await run(env, "UPDATE levels SET name = ?, permissions = ?, description = ? WHERE name = ?",
         name, normalizePermissions(body.permissions ?? current.permissions), str(body.description ?? current.description, 500), current.name);
       await run(env, "UPDATE users SET role = ? WHERE role = ?", name, current.name);
@@ -238,10 +269,14 @@ export default function adminRefsRoutes(router) {
 
   router.delete("/api/admin/levels/:name", async ({ request, env, params }) => {
     requireSameOrigin(request);
-    const { user } = await requireAdmin(env, request);
+    const { user } = await requireAdmin(env, request, "adminLevels");
     const current = await first(env, "SELECT * FROM levels WHERE name = ?", params.name);
     if (!current) throw new HttpError(404, "المستوى غير موجود.", "not_found");
-    const users = await first(env, "SELECT COUNT(*) AS count FROM users WHERE role = ?", current.name);
+    const users = await first(
+      env,
+      "SELECT COUNT(*) AS count FROM users WHERE role = ? AND COALESCE(is_programmer, 0) = 0",
+      current.name
+    );
     if (Number(users?.count || 0) > 0) {
       throw new HttpError(409, `لا يمكن حذف المستوى لأنه مرتبط بـ ${users.count} مستخدم.`, "linked");
     }
@@ -251,14 +286,17 @@ export default function adminRefsRoutes(router) {
   });
 
   router.get("/api/admin/refs/:type", async ({ request, env, params }) => {
-    await requireAdmin(env, request);
+    // The assignments list is readable by print-settings admins so the
+    // "قائمة التسكين" preview works without requiring full refs access.
+    if (params.type === "assignments") await requireAnyPermission(env, request, ["adminRefs", "adminPrint"]);
+    else await requireAdmin(env, request, "adminRefs");
     if (!REFS[params.type]) throw new HttpError(404, "نوع البيانات غير معروف.", "not_found");
     return ok({ type: params.type, items: await listRows(env, params.type) });
   });
 
   router.post("/api/admin/refs/:type", async ({ request, env, params }) => {
     requireSameOrigin(request);
-    const { user } = await requireAdmin(env, request);
+    const { user } = await requireAdmin(env, request, "adminRefs");
     const config = REFS[params.type];
     if (!config) throw new HttpError(404, "نوع البيانات غير معروف.", "not_found");
     const body = await readJson(request);
@@ -282,7 +320,7 @@ export default function adminRefsRoutes(router) {
 
   router.patch("/api/admin/refs/:type/:id", async ({ request, env, params }) => {
     requireSameOrigin(request);
-    const { user } = await requireAdmin(env, request);
+    const { user } = await requireAdmin(env, request, "adminRefs");
     const config = REFS[params.type];
     if (!config) throw new HttpError(404, "نوع البيانات غير معروف.", "not_found");
     const current = await first(env, `SELECT * FROM ${config.table} WHERE id = ?`, Number(params.id));
@@ -303,7 +341,7 @@ export default function adminRefsRoutes(router) {
 
   router.delete("/api/admin/refs/:type/:id", async ({ request, env, params }) => {
     requireSameOrigin(request);
-    const { user } = await requireAdmin(env, request);
+    const { user } = await requireAdmin(env, request, "adminRefs");
     const config = REFS[params.type];
     if (!config) throw new HttpError(404, "نوع البيانات غير معروف.", "not_found");
     const current = await first(env, `SELECT * FROM ${config.table} WHERE id = ?`, Number(params.id));

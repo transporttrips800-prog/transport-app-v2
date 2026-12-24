@@ -9,9 +9,11 @@
     "deploy": "wrangler deploy",
     "db:create": "wrangler d1 create transport-db",
     "db:schema": "wrangler d1 execute transport-db --file=db/schema.sql",
-    "db:seed": "wrangler d1 execute transport-db --file=db/seed.sql",
+    "db:seed": "wrangler d1 execute transport-db --file=db/production/seed_all.sql",
     "db:schema:remote": "wrangler d1 execute transport-db --remote --file=db/schema.sql",
-    "db:seed:remote": "wrangler d1 execute transport-db --remote --file=db/seed.sql",
+    "db:seed:remote": "wrangler d1 execute transport-db --remote --file=db/production/seed_all.sql",
+    "db:seed:reference:remote": "wrangler d1 execute transport-db --remote --file=db/production/seed_reference.sql",
+    "db:seed:operations:remote": "wrangler d1 execute transport-db --remote --file=db/production/seed_operations.sql",
     "import:data": "python scripts/import_clean_db.py",
     "check:js": "node scripts/check-js.mjs",
     "check": "node scripts/check-js.mjs"

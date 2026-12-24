@@ -6,12 +6,22 @@ const type = String(params.get("type") || "trip");
 const ref = String(params.get("ref") || "");
 const from = String(params.get("from") || "");
 const to = String(params.get("to") || "");
+const kind = String(params.get("kind") || "");
 const autoPrint = params.get("auto") === "1";
 
 const root = document.getElementById("print-root");
 const statusEl = document.getElementById("toolbar-status");
 const titleEl = document.getElementById("toolbar-title");
+const pageNavEl = document.getElementById("page-nav");
+const pageCurrentEl = document.getElementById("page-current");
+const pageTotalEl = document.getElementById("page-total");
+const pageFirstBtn = document.getElementById("page-first");
+const pagePrevBtn = document.getElementById("page-prev");
+const pageNextBtn = document.getElementById("page-next");
+const pageLastBtn = document.getElementById("page-last");
 
+let previewPage = 1;
+let previewTotal = 0;
 let settings = {};
 let currency = "ر.س";
 let company = "رحلات الشاحنات";
@@ -62,14 +72,18 @@ function summaryGrid(items) {
   </div>`;
 }
 
-function table(headers, rows, emptyText = "لا توجد بيانات") {
+function table(headers, rows, emptyText = "لا توجد بيانات", options = {}) {
   const head = headers
     .map((header) => `<th class="${header.class || ""}">${esc(header.label)}</th>`)
     .join("");
   const body = rows.length
     ? rows.map((row) => `<tr>${row.map((cell) => `<td class="${cell.class || ""}">${cell.html ?? esc(cell.value ?? "")}</td>`).join("")}</tr>`).join("")
     : `<tr><td colspan="${headers.length}" class="muted" style="text-align:center">${esc(emptyText)}</td></tr>`;
-  return `<table><thead><tr>${head}</tr></thead><tbody>${body}</tbody></table>`;
+  const colgroup = options.widths?.length
+    ? `<colgroup>${options.widths.map((width) => `<col style="width:${width}">`).join("")}</colgroup>`
+    : "";
+  const className = options.className ? ` class="${esc(options.className)}"` : "";
+  return `<table${className}>${colgroup}<thead><tr>${head}</tr></thead><tbody>${body}</tbody></table>`;
 }
 
 const AR_ONES = ["", "واحد", "اثنان", "ثلاثة", "أربعة", "خمسة", "ستة", "سبعة", "ثمانية", "تسعة"];
@@ -181,7 +195,11 @@ function renderTrip(data) {
       ["العميل", t.customer_name],
       ["المسار", `${t.from_place || "—"} ← ${t.to_place || "—"}`],
       ["نوع العميل", t.client_type],
+      ["تصنيف الرحلة", t.trip_category],
       ["طريقة الدفع", t.payment_method],
+      ["عمولة المكتب", amount(t.commission_amount)],
+      ["المكتب / الوسيط", t.agent_name],
+      ["أماكن بانتظار الاعتماد", t.places_pending ? "نعم" : "لا"],
       ["إذن التوريد", t.order_no],
       ["سند الاستلام", t.receipt_no],
       ["سند الحافز", t.voucher_no],
@@ -194,6 +212,7 @@ function renderTrip(data) {
     ${totals([
       { label: "مبلغ الرحلة", value: amount(t.amount) },
       { label: "المصروفات", value: amount(t.expenses) },
+      { label: "عمولة المكتب", value: amount(t.commission_amount) },
       { label: "الصافي", value: amount(t.net_amount) },
       { label: "قيمة الحافز", value: amount(t.incentive_value) },
       { label: "حافز المشرف", value: amount(t.supervisor_incentive) },
@@ -310,7 +329,8 @@ function renderReceipt(data) {
 function renderVoucher(data) {
   const v = data.voucher;
   const trips = data.trips || [];
-  printTitle = `سند حافز ${v.voucher_no}`;
+  const adjustments = data.adjustments || [];
+  printTitle = `سند حافز ${v.voucher_no} / Driver Incentive Slip`;
   titleEl.textContent = printTitle;
   const rows = trips.map((trip) => [
     { value: trip.trip_no, class: "num" },
@@ -319,47 +339,231 @@ function renderVoucher(data) {
     { value: trip.truck_plate || "—" },
     { value: amount(trip.voucher_incentive), class: "num" },
   ]);
+  const kindLabel = (item) => item.kind === "damage"
+    ? "خصم تلفية / Damage"
+    : item.kind === "diff" || item.kind === "incentive_diff"
+      ? "فرق حافز / Incentive diff"
+      : "تسوية / Adjustment";
+  const adjustmentRows = adjustments.map((item) => {
+    const damage = item.kind === "damage";
+    const remaining = damage
+      ? (item.installment_status === "مخصوم" ? "0" : amount(item.installment_remaining))
+      : "—";
+    const claimRemaining = damage ? amount(item.claim_remaining) : "—";
+    return [
+      { value: kindLabel(item) },
+      { value: item.description || "—" },
+      { value: damage && item.installment_seq ? `${item.installment_seq} / ${item.claim_no || "—"}` : "—", class: "num" },
+      { value: remaining, class: "num" },
+      { value: claimRemaining, class: "num" },
+      { value: amount(item.amount), class: "num" },
+    ];
+  });
+  const damageClaims = new Map();
+  for (const item of adjustments) {
+    if (item.kind === "damage" && item.claim_id && !damageClaims.has(item.claim_id)) {
+      damageClaims.set(item.claim_id, item);
+    }
+  }
+  const damageRemainingTotal = [...damageClaims.values()].reduce((sum, item) => sum + Number(item.claim_remaining || 0), 0);
+  const gross = Number(v.gross_total ?? v.total ?? 0);
+  const deductions = Number(v.deductions_total || 0);
   return `<div class="print-page">
-    ${docHeader("سند حافز", `رقم السند ${v.voucher_no}`, [
-      { label: "التاريخ", value: v.date },
-      { label: "الحالة", value: v.status },
+    ${docHeader("سند حافز — Driver Incentive Slip", `رقم السند / Voucher ${v.voucher_no}`, [
+      { label: "التاريخ / Date", value: v.date },
+      { label: "الحالة / Status", value: v.status },
     ])}
     ${infoGrid([
-      ["السائق", v.driver_name],
-      ["المحاسب", v.accountant],
-      ["عدد الرحلات", number(trips.length || v.trip_count)],
-      ["طالب الصرف", v.requested_by],
-      ["تاريخ الصرف", v.paid_at],
-      ["صرف بواسطة", v.paid_by],
-      ["رقم سند الصرف", v.payment_no],
-      ["الإجمالي", amount(v.total)],
+      ["السائق / Driver", v.driver_name],
+      ["المحاسب / Accountant", v.accountant],
+      ["الفترة / Cycle", v.cycle_label || "—"],
+      ["عدد الرحلات / Trips", number(trips.length || v.trip_count)],
+      ["تاريخ الصرف / Paid at", v.paid_at],
+      ["صرف بواسطة / Paid by", v.paid_by],
+      ["رقم سند الصرف / Payment no", v.payment_no],
+      ["الصافي / Net", amount(v.total)],
+      ...(damageClaims.size ? [["إجمالي متبقي التلفيات / Damage remaining", amount(damageRemainingTotal)]] : []),
     ])}
-    <div class="section-title"><h3>رحلات السند</h3><small>${number(trips.length)} رحلة</small></div>
+    <div class="section-title"><h3>رحلات السند / Trips</h3><small>${number(trips.length)} رحلة</small></div>
     ${table(
       [
         { label: "#", class: "num" },
-        { label: "التاريخ" },
-        { label: "المسار" },
-        { label: "الشاحنة" },
-        { label: "قيمة الحافز", class: "num" },
+        { label: "التاريخ / Date" },
+        { label: "المسار / Route" },
+        { label: "الشاحنة / Truck" },
+        { label: "قيمة الحافز / Incentive", class: "num" },
       ],
       rows
     )}
-    ${totals([{ label: "إجمالي الحافز", value: amount(v.total), grand: true }], v.total, "إجمالي الحافز")}
+    ${adjustmentRows.length ? `<div class="section-title"><h3>التسويات والأقساط / Adjustments &amp; Installments</h3><small>${number(adjustments.length)} بند</small></div>
+      ${table(
+        [
+          { label: "النوع / Type" },
+          { label: "البيان / Description" },
+          { label: "القسط / المطالبة / Inst. / Claim", class: "num" },
+          { label: "متبقي القسط / Inst. remaining", class: "num" },
+          { label: "متبقي المطالبة / Claim remaining", class: "num" },
+          { label: "المبلغ / Amount", class: "num" },
+        ],
+        adjustmentRows
+      )}` : ""}
+    ${totals([
+      { label: "إجمالي الحافز / Gross", value: amount(gross) },
+      { label: "الخصومات والتسويات / Deductions", value: amount(deductions) },
+      { label: "الصافي المستحق / Net payable", value: amount(v.total), grand: true },
+    ], v.total, "الصافي المستحق / Net payable")}
     ${notesBox(v.notes)}
     ${signatures()}
     ${docFooter()}
   </div>`;
 }
 
+function renderUnifiedStatement(data, { title, docTitle = "كشف حساب عميل", extraHtml = "" } = {}) {
+  const customer = data.customer || {};
+  const rows = data.rows || [];
+  const totalsData = data.totals || {};
+  const summary = data.summary || {};
+  printTitle = title || `${docTitle} — ${customer.name || ""}`;
+  titleEl.textContent = printTitle;
+  const tableRows = rows.map((row) => [
+    { value: row.date || "—" },
+    { value: row.document || "—", class: "num" },
+    { value: `${row.description || "—"}${row.status ? ` — ${row.status}` : ""}` },
+    { value: Number(row.debit || 0) ? amount(row.debit) : "—", class: "num" },
+    { value: Number(row.credit || 0) ? amount(row.credit) : "—", class: "num" },
+    { value: amount(row.balance), class: "num" },
+  ]);
+  return `<div class="print-page">
+    ${docHeader(docTitle, customer.name || "", [
+      { label: "من", value: data.range?.from || "البداية" },
+      { label: "إلى", value: data.range?.to || "النهاية" },
+    ])}
+    ${summaryGrid([
+      { label: "الرصيد الافتتاحي", value: amount(summary.opening_balance) },
+      { label: "إجمالي التوريد الصافي", value: amount(summary.total_supply) },
+      { label: "إجمالي المستلم", value: amount(summary.total_received) },
+      { label: "الرصيد الختامي", value: amount(totalsData.closing_balance), tone: "balance" },
+    ])}
+    ${infoGrid([
+      ["العميل", customer.name],
+      ["حساب التوريد", customer.supply_account],
+      ["مدة السماح", customer.grace_days ? `${customer.grace_days} يوم` : "—"],
+      ["عدد الرحلات", number(summary.trips_count)],
+      ["سندات الاستلام", number(summary.receipts_count)],
+      ["عدد التسويات", number(summary.settlements_count)],
+      ["مصروفات محمّلة على العميل", amount(summary.total_customer_expenses)],
+      ["مصروفات محصّلة من العميل", amount(rows.filter((row) => row.type === "expense").reduce((sum, row) => sum + Number(row.credit || 0), 0))],
+      ["تسويات محمّلة على العميل", amount(summary.total_settlement_customer)],
+      ["تسويات مصروف داخلي", amount(summary.total_settlement_internal)],
+      ["تسويات خصم / مسامحة", amount(summary.total_settlement_discount)],
+      ["خصومات أذون التوريد", amount(summary.total_order_discounts)],
+      ["إجمالي المدين", amount(totalsData.total_debit)],
+      ["إجمالي الدائن", amount(totalsData.total_credit)],
+      ["مصروفات محمّلة غير محصلة", amount(totalsData.uncollected_expenses)],
+      ["أساس الكشف", "صافي supply_amount + المصروفات المحمّلة على العميل + التسويات − سندات الاستلام − خصومات الأذون"],
+    ])}
+    <div class="section-title"><h3>حركة الحساب الموحّد</h3><small>${number(rows.length)} حركة</small></div>
+    ${table(
+      [
+        { label: "التاريخ" },
+        { label: "المستند", class: "num" },
+        { label: "البيان" },
+        { label: "مدين", class: "num" },
+        { label: "دائن", class: "num" },
+        { label: "الرصيد", class: "num" },
+      ],
+      tableRows,
+      "لا توجد حركة في هذه الفترة",
+      { className: "accounting-statement-table", widths: ["11%", "11%", "42%", "12%", "12%", "12%"] }
+    )}
+    ${totals([
+      { label: "إجمالي المدين", value: amount(totalsData.total_debit) },
+      { label: "إجمالي الدائن", value: amount(totalsData.total_credit) },
+      { label: "الرصيد الختامي", value: amount(totalsData.closing_balance), grand: true },
+    ], totalsData.closing_balance, "الرصيد الختامي")}
+    ${extraHtml}
+    ${notesBox(customer.notes, "ملاحظات العميل")}
+    ${signatures()}
+    ${docFooter()}
+  </div>`;
+}
+
+function renderCombinedStatement(data) {
+  const customer = data.customer || {};
+  const receipts = data.receipts || [];
+  const orders = data.orders || [];
+  let extraHtml = "";
+  if (receipts.length) {
+    const receiptRows = receipts.map((receipt) => [
+      { value: receipt.date },
+      { value: receipt.receipt_no, class: "num" },
+      { value: receipt.order_no || "—", class: "num" },
+      { value: amount(receipt.amount), class: "num" },
+      { value: receipt.payment_method || "—" },
+      { value: receipt.recipient || "—" },
+    ]);
+    extraHtml += `<div class="section-title"><h3>سندات الاستلام</h3><small>${number(receipts.length)} سند</small></div>
+      ${table(
+        [
+          { label: "التاريخ" },
+          { label: "رقم السند", class: "num" },
+          { label: "رقم الإذن", class: "num" },
+          { label: "المبلغ", class: "num" },
+          { label: "طريقة الدفع" },
+          { label: "المستلم" },
+        ],
+        receiptRows
+      )}`;
+  }
+  if (orders.length) {
+    const orderRows = orders.map((order) => [
+      { value: order.date },
+      { value: order.order_no, class: "num" },
+      { value: order.accountant || "—" },
+      { value: amount(order.total), class: "num" },
+      { value: amount(order.discount), class: "num" },
+      { value: order.status || "—" },
+    ]);
+    extraHtml += `<div class="section-title"><h3>أذون التوريد</h3><small>${number(orders.length)} إذن</small></div>
+      ${table(
+        [
+          { label: "التاريخ" },
+          { label: "رقم الإذن", class: "num" },
+          { label: "المحاسب" },
+          { label: "الإجمالي", class: "num" },
+          { label: "الخصم", class: "num" },
+          { label: "الحالة" },
+        ],
+        orderRows
+      )}`;
+  }
+  return renderUnifiedStatement(data, {
+    title: `كشف حساب عميل — ${customer.name || ""}`,
+    docTitle: "كشف حساب عميل",
+    extraHtml,
+  });
+}
+
 function renderStatement(data) {
+  if (data.kind === "accounting") return renderAccountingStatement(data);
+  if (!data.kind || data.kind === "combined") return renderCombinedStatement(data);
   const customer = data.customer || {};
   const summary = data.summary || {};
   const trips = data.trips || [];
   const receipts = data.receipts || [];
   const orders = data.orders || [];
-  printTitle = `كشف حساب — ${customer.name || ""}`;
+  const statementTitle = data.kind === "trips"
+    ? "كشف رحلات العميل"
+    : data.kind === "orders"
+      ? "كشف أذون التوريد"
+      : data.kind === "receipts"
+        ? "كشف سندات الاستلام"
+        : "كشف حساب عميل";
+  printTitle = `${statementTitle} — ${customer.name || ""}`;
   titleEl.textContent = printTitle;
+  const showTrips = !data.kind || data.kind === "combined" || data.kind === "trips";
+  const showOrders = !data.kind || data.kind === "combined" || data.kind === "orders";
+  const showReceipts = !data.kind || data.kind === "combined" || data.kind === "receipts";
   const tripRows = trips.map((trip) => [
     { value: trip.date },
     { value: trip.trip_no, class: "num" },
@@ -386,7 +590,7 @@ function renderStatement(data) {
     { value: order.status || "—" },
   ]);
   return `<div class="print-page">
-    ${docHeader("كشف حساب عميل", customer.name || "", [
+    ${docHeader(statementTitle, customer.name || "", [
       { label: "من", value: data.range?.from || "البداية" },
       { label: "إلى", value: data.range?.to || "النهاية" },
     ])}
@@ -404,7 +608,7 @@ function renderStatement(data) {
       ["إجمالي مبالغ الرحلات", amount(summary.total_amount)],
       ["الخصومات", amount(summary.total_discounts)],
     ])}
-    <div class="section-title"><h3>حركة الرحلات</h3><small>${number(trips.length)} رحلة</small></div>
+    ${showTrips ? `<div class="section-title"><h3>حركة الرحلات</h3><small>${number(trips.length)} رحلة</small></div>
     ${table(
       [
         { label: "التاريخ" },
@@ -422,8 +626,8 @@ function renderStatement(data) {
       { label: "إجمالي المستلم", value: amount(summary.total_received) },
       { label: "الخصومات", value: amount(summary.total_discounts) },
       { label: "الرصيد المستحق", value: amount(summary.closing_balance), grand: true },
-    ], summary.closing_balance, "الرصيد المستحق")}
-    ${receipts.length ? `<div class="section-title"><h3>سندات الاستلام</h3><small>${number(receipts.length)} سند</small></div>
+    ], summary.closing_balance, "الرصيد المستحق")}` : ""}
+    ${showReceipts && receipts.length ? `<div class="section-title"><h3>سندات الاستلام</h3><small>${number(receipts.length)} سند</small></div>
       ${table(
         [
           { label: "التاريخ" },
@@ -435,7 +639,7 @@ function renderStatement(data) {
         ],
         receiptRows
       )}` : ""}
-    ${orders.length ? `<div class="section-title"><h3>أذون التوريد</h3><small>${number(orders.length)} إذن</small></div>
+    ${showOrders && orders.length ? `<div class="section-title"><h3>أذون التوريد</h3><small>${number(orders.length)} إذن</small></div>
       ${table(
         [
           { label: "التاريخ" },
@@ -453,20 +657,36 @@ function renderStatement(data) {
   </div>`;
 }
 
-function visibleHeaders(configKey, headers) {
-  const columns = printConfig[configKey]?.columns?.main;
+function renderAccountingStatement(data) {
+  return renderUnifiedStatement(data, {
+    title: `كشف حساب محاسبي — ${data.customer?.name || ""}`,
+    docTitle: "كشف حساب محاسبي",
+  });
+}
+
+function visibleHeaders(configKey, headers, group = "main") {
+  const columns = printConfig[configKey]?.columns?.[group];
   if (!columns) return headers;
   const filtered = headers.filter((header) => !header.key || columns[header.key] !== false);
   return filtered.length ? filtered : headers;
 }
 
-function listPage({ title, subtitle = "", meta = [], headers, rows, totals: totalRows = [], tafqit: wordsValue = null, tafqitLabel = "", notes = "", configKey, emptyText = "لا توجد بيانات", landscape = false }) {
+function configSection(title, headers, rows, configKey, group, emptyText = "لا توجد بيانات") {
+  const shownHeaders = visibleHeaders(configKey, headers, group);
+  if (!shownHeaders.length) return "";
+  const indexes = shownHeaders.map((header) => headers.indexOf(header));
+  const shownRows = rows.map((row) => indexes.map((index) => row[index]));
+  return `<div class="section-title"><h3>${esc(title)}</h3><small>${number(rows.length)} سجل</small></div>
+    ${table(shownHeaders, shownRows, emptyText)}`;
+}
+
+function listPage({ title, subtitle = "", meta = [], headers, rows, totals: totalRows = [], tafqit: wordsValue = null, tafqitLabel = "", notes = "", configKey, emptyText = "لا توجد بيانات" }) {
   printTitle = title;
   titleEl.textContent = title;
   const shownHeaders = visibleHeaders(configKey, headers);
   const indexes = shownHeaders.map((header) => headers.indexOf(header));
   const shownRows = rows.map((row) => indexes.map((index) => row[index]));
-  return `<div class="print-page ${landscape ? "landscape" : ""}">
+  return `<div class="print-page">
     ${docHeader(title, subtitle, meta)}
     <div class="section-title"><h3>${esc(title)}</h3><small>${number(rows.length)} سجل</small></div>
     ${table(shownHeaders, shownRows, emptyText)}
@@ -485,7 +705,7 @@ function rangeMeta() {
 
 function queryFromFilters(extra = {}) {
   const query = new URLSearchParams();
-  for (const key of ["q", "from", "to", "status", "supply_status", "incentive_status", "driver_id", "truck_id", "client_type", "approval_status", "scope", "category"]) {
+  for (const key of ["q", "from", "to", "statuses", "status", "supply_status", "incentive_status", "driver_id", "truck_id", "client_type", "approval_status", "scope", "category", "sort"]) {
     const value = params.get(key);
     if (value) query.set(key, value);
   }
@@ -506,8 +726,11 @@ async function renderTripsList() {
     { key: "plate", label: "الشاحنة" },
     { key: "route", label: "المسار" },
     { key: "client", label: "العميل" },
+    { key: "category", label: "التصنيف" },
     { key: "amount", label: "المبلغ", class: "num" },
     { key: "expense", label: "المصروفات", class: "num" },
+    { key: "commission", label: "عمولة المكتب", class: "num" },
+    { key: "agent", label: "الوسيط" },
     { key: "supply", label: "التوريد", class: "num" },
     { key: "incType", label: "نوع الحافز" },
     { key: "incValue", label: "قيمة الحافز", class: "num" },
@@ -522,8 +745,11 @@ async function renderTripsList() {
     { value: trip.truck_plate || "—" },
     { value: `${trip.from_place || "—"} ← ${trip.to_place || "—"}` },
     { value: trip.customer_name || trip.client_type || "—" },
+    { value: trip.trip_category || "—" },
     { value: amount(trip.amount), class: "num" },
     { value: amount(trip.expenses), class: "num" },
+    { value: amount(trip.commission_amount), class: "num" },
+    { value: trip.agent_name || "—" },
     { value: amount(trip.supply_amount), class: "num" },
     { value: trip.incentive_type || "—" },
     { value: amount(trip.incentive_value), class: "num" },
@@ -541,6 +767,7 @@ async function renderTripsList() {
     totals: [
       { label: "إجمالي المبالغ", value: amount(sum("amount")) },
       { label: "المصروفات", value: amount(sum("expenses")) },
+      { label: "عمولات المكاتب", value: amount(sum("commission_amount")) },
       { label: "التوريد", value: amount(sum("supply_amount")) },
       { label: "الصافي", value: amount(sum("net_amount")), grand: true },
     ],
@@ -680,6 +907,9 @@ async function renderExpensesList() {
     { key: "plate", label: "الشاحنة" },
     { key: "method", label: "طريقة الدفع" },
     { key: "deduct", label: "يخصم من العميل" },
+    { key: "collected", label: "تحصيل العميل" },
+    { key: "reimbursement", label: "حالة الاسترداد" },
+    { key: "reimbursed", label: "المسترد", class: "num" },
     { key: "affects", label: "يؤثر على الحافز" },
     { key: "ref", label: "المرجع" },
     { key: "notes", label: "ملاحظات" },
@@ -694,6 +924,9 @@ async function renderExpensesList() {
     { value: expense.truck_plate || "—" },
     { value: expense.payment_method || "—" },
     { value: expense.deduct_from_customer ? "نعم" : "لا" },
+    { value: expense.deduct_from_customer ? (expense.customer_collected ? "محصل" : "غير محصل") : "—" },
+    { value: expense.reimbursement_status || "—" },
+    { value: amount(expense.reimbursed_amount), class: "num" },
     { value: expense.affects_incentive ? "نعم" : "لا" },
     { value: expense.reference || "—" },
     { value: expense.notes || "—" },
@@ -708,12 +941,303 @@ async function renderExpensesList() {
     totals: [
       { label: "إجمالي المصروفات", value: amount(summary.total) },
       { label: "يخصم من العميل", value: amount(summary.deducted) },
+      { label: "محصل من العميل", value: amount(summary.collected) },
+      { label: "غير محصل", value: amount(summary.uncollected) },
+      { label: "المسترد", value: amount(summary.reimbursed) },
       { label: "يؤثر على الحافز", value: amount(summary.incentive_effect), grand: true },
     ],
     tafqit: summary.total,
     tafqitLabel: "إجمالي المصروفات",
     configKey: "expenses",
   });
+}
+
+async function renderIncentiveDiffs() {
+  const query = queryFromFilters({ limit: 500 });
+  const data = await api.get(`/api/incentive-diffs?${query.toString()}`);
+  const items = data.items || [];
+  const summary = data.summary || {};
+  const headers = [
+    { key: "date", label: "التاريخ" },
+    { key: "trip", label: "الرحلة", class: "num" },
+    { key: "customer", label: "العميل" },
+    { key: "driver", label: "السائق" },
+    { key: "type", label: "نوع الفرق" },
+    { key: "amount", label: "المبلغ", class: "num" },
+    { key: "status", label: "الحالة" },
+    { key: "voucher", label: "سند الصرف", class: "num" },
+    { key: "settled", label: "سند التسوية", class: "num" },
+    { key: "notes", label: "ملاحظات" },
+  ];
+  const rows = items.map((item) => [
+    { value: item.date || "—" },
+    { value: item.trip_no || "—", class: "num" },
+    { value: item.customer_name || "—" },
+    { value: item.driver_name || "—" },
+    { value: item.diff_type || "فرق حافز" },
+    { value: amount(item.amount), class: "num" },
+    { value: item.status || "—" },
+    { value: item.voucher_no || "—", class: "num" },
+    { value: item.settled_voucher_no || "—", class: "num" },
+    { value: item.notes || "—" },
+  ]);
+  return listPage({
+    title: "فروق الحوافز والعمولات",
+    subtitle: `عدد الفروق: ${number(items.length)}`,
+    meta: rangeMeta(),
+    headers,
+    rows,
+    totals: [
+      { label: "إجمالي الفروق", value: amount(summary.total) },
+      { label: "فروق غير مسددة", value: amount(summary.pending), grand: true },
+    ],
+    tafqit: summary.pending,
+    tafqitLabel: "فروق غير مسددة",
+    configKey: "incentiveDiffs",
+  });
+}
+
+async function renderDamagesList() {
+  const query = queryFromFilters({ limit: 500 });
+  const data = await api.get(`/api/damages?${query.toString()}`);
+  const items = data.items || [];
+  const headers = [
+    { key: "claim", label: "المطالبة", class: "num" },
+    { key: "date", label: "التاريخ" },
+    { key: "trip", label: "الرحلة", class: "num" },
+    { key: "driver", label: "السائق" },
+    { key: "description", label: "الوصف" },
+    { key: "total", label: "الإجمالي", class: "num" },
+    { key: "company", label: "حصة الشركة", class: "num" },
+    { key: "driverShare", label: "حصة السائق", class: "num" },
+    { key: "paid", label: "المسدد", class: "num" },
+    { key: "remaining", label: "المتبقي", class: "num" },
+    { key: "installments", label: "الأقساط", class: "num" },
+    { key: "status", label: "الحالة" },
+  ];
+  const rows = items.map((item) => [
+    { value: item.claim_no, class: "num" },
+    { value: item.date || "—" },
+    { value: item.trip_no ? `#${item.trip_no}` : "—", class: "num" },
+    { value: item.driver_name || "—" },
+    { value: item.description || "—" },
+    { value: amount(item.total_amount), class: "num" },
+    { value: amount(item.company_share), class: "num" },
+    { value: amount(item.driver_share), class: "num" },
+    { value: amount(item.paid_amount), class: "num" },
+    { value: amount(item.remaining_amount), class: "num" },
+    { value: item.installments, class: "num" },
+    { value: item.status || "—" },
+  ]);
+  const sum = (key) => items.reduce((total, item) => total + Number(item[key] || 0), 0);
+  return listPage({
+    title: "التلفيات وحصص السائق",
+    subtitle: `عدد المطالبات: ${number(items.length)}`,
+    meta: rangeMeta(),
+    headers,
+    rows,
+    totals: [
+      { label: "إجمالي التلفيات", value: amount(sum("total_amount")) },
+      { label: "حصة الشركة", value: amount(sum("company_share")) },
+      { label: "حصة السائق", value: amount(sum("driver_share")) },
+      { label: "المتبقي على السائق", value: amount(sum("remaining_amount")), grand: true },
+    ],
+    tafqit: sum("remaining_amount"),
+    tafqitLabel: "المتبقي على السائق",
+    configKey: "damages",
+  });
+}
+
+async function renderAuditPrint() {
+  const query = new URLSearchParams();
+  for (const key of ["from", "to", "driver_id", "customer_id", "family", "level", "severity", "q"]) {
+    const value = params.get(key);
+    if (value) query.set(key, value);
+  }
+  const data = await api.get(`/api/audit/checks?${query.toString()}`);
+  const items = data.items || [];
+  const summary = data.summary || {};
+  const headers = [
+    { key: "severity", label: "الخطورة" },
+    { key: "family", label: "عائلة الفحص" },
+    { key: "level", label: "المستوى" },
+    { key: "ref", label: "المرجع" },
+    { key: "date", label: "التاريخ" },
+    { key: "title", label: "الملاحظة" },
+    { key: "customer", label: "العميل / السائق" },
+    { key: "expected", label: "المتوقع", class: "num" },
+    { key: "actual", label: "الفعلي", class: "num" },
+    { key: "difference", label: "الفرق", class: "num" },
+  ];
+  const severityLabel = { high: "عالية", medium: "متوسطة", low: "منخفضة" };
+  const levelLabel = { trip: "رحلة", customer: "عميل", period: "فترة", person: "شخص / وسيط" };
+  const rows = items.map((item) => [
+    { value: severityLabel[item.severity] || item.severity || "—" },
+    { value: item.family_label || item.family || "—" },
+    { value: levelLabel[item.level] || item.level || "—" },
+    { value: item.ref || "—", class: "num" },
+    { value: item.date || "—" },
+    { value: `${item.title || ""}${item.detail ? ` — ${item.detail}` : ""}` },
+    { value: `${item.customer || ""}${item.driver ? ` / ${item.driver}` : ""}` || "—" },
+    { value: amount(item.expected), class: "num" },
+    { value: amount(item.actual), class: "num" },
+    { value: amount(item.difference), class: "num" },
+  ]);
+  return listPage({
+    title: "نتائج المطابقة والتدقيق",
+    subtitle: `عدد الملاحظات: ${number(summary.total)}`,
+    meta: rangeMeta(),
+    headers,
+    rows,
+    totals: [
+      { label: "ملاحظات عالية الخطورة", value: number(summary.by_severity?.high) },
+      { label: "ملاحظات متوسطة", value: number(summary.by_severity?.medium) },
+      { label: "مجموع الفروقات", value: amount(summary.difference_total), grand: true },
+    ],
+    tafqit: summary.difference_total,
+    tafqitLabel: "مجموع الفروقات",
+    configKey: "audit",
+  });
+}
+
+async function renderAssignmentsList() {
+  const data = await api.get("/api/admin/refs/assignments");
+  const items = data.items || [];
+  const headers = [
+    { key: "plate", label: "الشاحنة" },
+    { key: "driver", label: "السائق" },
+    { key: "from", label: "من" },
+    { key: "to", label: "إلى" },
+    { key: "status", label: "الحالة" },
+    { key: "notes", label: "ملاحظات" },
+  ];
+  const rows = items.map((item) => [
+    { value: item.truck_plate || "—" },
+    { value: item.driver_name || "—" },
+    { value: item.from_date || "—" },
+    { value: item.to_date || "—" },
+    { value: item.effective_status || item.status || "—" },
+    { value: item.notes || "—" },
+  ]);
+  return listPage({
+    title: "قائمة التسكين",
+    subtitle: `عدد التسكينات: ${number(items.length)}`,
+    meta: rangeMeta(),
+    headers,
+    rows,
+    configKey: "assignments",
+    emptyText: "لا توجد تسكينات",
+  });
+}
+
+async function renderIncentiveList() {
+  const query = queryFromFilters({ limit: 500 });
+  const data = await api.get(`/api/trips?${query.toString()}`);
+  const items = (data.items || []).filter((trip) => Number(trip.incentive_value || 0) > 0);
+  const headers = [
+    { key: "no", label: "الرقم", class: "num" },
+    { key: "date", label: "التاريخ" },
+    { key: "driver", label: "السائق" },
+    { key: "plate", label: "الشاحنة" },
+    { key: "route", label: "المسار" },
+    { key: "supply", label: "التوريد", class: "num" },
+    { key: "incType", label: "نوع الحافز" },
+    { key: "incValue", label: "قيمة الحافز", class: "num" },
+    { key: "status", label: "الحالة" },
+    { key: "notes", label: "ملاحظات" },
+  ];
+  const rows = items.map((trip) => [
+    { value: trip.trip_no, class: "num" },
+    { value: trip.date },
+    { value: trip.driver_name || "—" },
+    { value: trip.truck_plate || "—" },
+    { value: `${trip.from_place || "—"} ← ${trip.to_place || "—"}` },
+    { value: amount(trip.supply_amount), class: "num" },
+    { value: trip.incentive_type || "—" },
+    { value: amount(trip.incentive_value), class: "num" },
+    { value: trip.incentive_status || "—" },
+    { value: trip.notes || "—" },
+  ]);
+  const totalIncentive = items.reduce((sum, trip) => sum + Number(trip.incentive_value || 0), 0);
+  return listPage({
+    title: "كشف الحوافز",
+    subtitle: `عدد الرحلات: ${number(items.length)}`,
+    meta: rangeMeta(),
+    headers,
+    rows,
+    totals: [{ label: "إجمالي الحوافز", value: amount(totalIncentive), grand: true }],
+    tafqit: totalIncentive,
+    tafqitLabel: "إجمالي الحوافز",
+    configKey: "incentive",
+    emptyText: "لا توجد حوافز",
+  });
+}
+
+async function renderReceivedList() {
+  const tripQuery = queryFromFilters({ limit: 500 });
+  const voucherQuery = queryFromFilters({ limit: 500 });
+  const [tripsData, vouchersData] = await Promise.all([
+    api.get(`/api/trips?${tripQuery.toString()}`),
+    api.get(`/api/vouchers?${voucherQuery.toString()}`),
+  ]);
+  const trips = tripsData.items || [];
+  const vouchers = vouchersData.items || [];
+  printTitle = "كشف المستلم";
+  titleEl.textContent = printTitle;
+  const tripHeaders = [
+    { key: "no", label: "الرقم", class: "num" },
+    { key: "date", label: "التاريخ" },
+    { key: "driver", label: "السائق" },
+    { key: "plate", label: "الشاحنة" },
+    { key: "route", label: "المسار" },
+    { key: "client", label: "العميل" },
+    { key: "amount", label: "المبلغ", class: "num" },
+    { key: "expense", label: "المصروفات", class: "num" },
+    { key: "supply", label: "التوريد", class: "num" },
+    { key: "incType", label: "نوع الحافز" },
+    { key: "incValue", label: "قيمة الحافز", class: "num" },
+    { key: "net", label: "الصافي", class: "num" },
+    { key: "supplyStatus", label: "حالة التوريد" },
+  ];
+  const tripRows = trips.map((trip) => [
+    { value: trip.trip_no, class: "num" },
+    { value: trip.date },
+    { value: trip.driver_name || "—" },
+    { value: trip.truck_plate || "—" },
+    { value: `${trip.from_place || "—"} ← ${trip.to_place || "—"}` },
+    { value: trip.customer_name || trip.client_type || "—" },
+    { value: amount(trip.amount), class: "num" },
+    { value: amount(trip.expenses), class: "num" },
+    { value: amount(trip.supply_amount), class: "num" },
+    { value: trip.incentive_type || "—" },
+    { value: amount(trip.incentive_value), class: "num" },
+    { value: amount(trip.net_amount), class: "num" },
+    { value: trip.supply_status || "—" },
+  ]);
+  const voucherHeaders = [
+    { key: "no", label: "رقم السند", class: "num" },
+    { key: "date", label: "التاريخ" },
+    { key: "driver", label: "السائق" },
+    { key: "trips", label: "الرحلات", class: "num" },
+    { key: "total", label: "الإجمالي", class: "num" },
+    { key: "status", label: "الحالة" },
+    { key: "accountant", label: "المحاسب" },
+  ];
+  const voucherRows = vouchers.map((voucher) => [
+    { value: voucher.voucher_no, class: "num" },
+    { value: voucher.date },
+    { value: voucher.driver_name || "—" },
+    { value: voucher.trips_count, class: "num" },
+    { value: amount(voucher.total), class: "num" },
+    { value: voucher.status || "—" },
+    { value: voucher.accountant || "—" },
+  ]);
+  return `<div class="print-page">
+    ${docHeader("كشف المستلم", `عدد الرحلات: ${number(trips.length)} · عدد السندات: ${number(vouchers.length)}`, rangeMeta())}
+    ${configSection("الرحلات المستلمة", tripHeaders, tripRows, "received", "trips", "لا توجد رحلات مطابقة")}
+    ${configSection("سندات الحوافز", voucherHeaders, voucherRows, "received", "vouchers", "لا توجد سندات مطابقة")}
+    ${docFooter()}
+  </div>`;
 }
 
 async function renderOilList(all = false) {
@@ -883,9 +1407,10 @@ function pageDimensions(pageSize, orientation) {
 function applyPrintConfig(type, docType = type) {
   const cfg = printConfig[docType] || printConfig[type] || {};
   const pageSize = cfg.pageSize || "A4";
-  const orientation = cfg.orientation || "portrait";
-  const margin = Number(cfg.margin ?? 10);
-  const fontSize = Number(cfg.fontSize ?? 11);
+  const configuredOrientation = String(cfg.orientation || "portrait").toLowerCase();
+  const orientation = configuredOrientation === "landscape" ? "landscape" : "portrait";
+  const margin = Number(cfg.margin ?? 5);
+  const fontSize = Number(cfg.fontSize ?? 8);
   const [width, height] = pageDimensions(pageSize, orientation);
   let style = document.getElementById("dynamic-print-style");
   if (!style) {
@@ -902,11 +1427,16 @@ function applyPrintConfig(type, docType = type) {
   root.style.setProperty("--page-pad", `${margin}mm`);
   const scale = Number(cfg.pageScale || 100) / 100;
   root.style.setProperty("--doc-font", `${Math.max(8, fontSize * scale)}px`);
+  // Orientation comes only from the saved print settings. The markup itself
+  // never forces a page direction; paginatePrint reads this resolved class.
+  root.querySelector(".print-page")?.classList.toggle("landscape", orientation === "landscape");
+  return orientation;
 }
 
 function showError(message) {
   titleEl.textContent = "تعذر فتح المستند";
   setStatus(message);
+  if (pageNavEl) pageNavEl.hidden = true;
   root.innerHTML = `<div class="print-page">
     <div class="error-print">
       <h2>تعذر فتح المستند</h2>
@@ -914,6 +1444,27 @@ function showError(message) {
       <p><a href="./index.html">العودة إلى بوابة الموظفين</a></p>
     </div>
   </div>`;
+}
+
+function showPreviewPage(page, scroll = true) {
+  const pages = [...root.querySelectorAll("#pages > .page")];
+  if (!pages.length) {
+    if (pageNavEl) pageNavEl.hidden = true;
+    return;
+  }
+  previewTotal = pages.length;
+  previewPage = Math.min(Math.max(1, Number(page) || 1), previewTotal);
+  pages.forEach((pageEl, index) => {
+    pageEl.classList.toggle("preview-page-hidden", index !== previewPage - 1);
+  });
+  if (pageNavEl) pageNavEl.hidden = false;
+  if (pageCurrentEl) pageCurrentEl.textContent = String(previewPage);
+  if (pageTotalEl) pageTotalEl.textContent = String(previewTotal);
+  if (pageFirstBtn) pageFirstBtn.disabled = previewPage <= 1;
+  if (pagePrevBtn) pagePrevBtn.disabled = previewPage <= 1;
+  if (pageNextBtn) pageNextBtn.disabled = previewPage >= previewTotal;
+  if (pageLastBtn) pageLastBtn.disabled = previewPage >= previewTotal;
+  if (scroll) window.scrollTo({ top: 0, behavior: "smooth" });
 }
 
 function printStamp() {
@@ -925,6 +1476,7 @@ function printStamp() {
 function paginatePrint() {
   const printPage = root.querySelector(".print-page");
   if (!printPage) return;
+  const isLandscape = printPage.classList.contains("landscape");
   const headerEl = printPage.querySelector(".doc-head");
   const footerEl = printPage.querySelector(".doc-footer");
   const headerHtml = headerEl ? headerEl.outerHTML : "";
@@ -939,6 +1491,7 @@ function paginatePrint() {
 
   const pagesRoot = document.createElement("div");
   pagesRoot.id = "pages";
+  pagesRoot.className = "pages-measuring";
   // Attach the page container before measuring so scrollHeight/clientHeight are real.
   root.replaceChildren(pagesRoot);
   const pages = [];
@@ -946,7 +1499,7 @@ function paginatePrint() {
 
   const newPage = () => {
     const page = document.createElement("div");
-    page.className = "page";
+    page.className = isLandscape ? "page landscape" : "page";
     const head = document.createElement("div");
     head.className = "phead";
     head.innerHTML = headerHtml;
@@ -1025,7 +1578,8 @@ function paginatePrint() {
     const foot = page.querySelector(".pfoot");
     foot.innerHTML = `<span>${footerLeft} · ${stamp}</span><span>صفحة ${index + 1} من ${total}</span>`;
   });
-
+  pagesRoot.classList.remove("pages-measuring");
+  showPreviewPage(1, false);
 }
 
 async function load() {
@@ -1042,6 +1596,7 @@ async function load() {
   try { reportConfig = JSON.parse(settings["إعدادات_التقارير"] || "{}"); } catch { reportConfig = {}; }
 
   let content = "";
+  let docType = type;
   if (type === "trips") {
     content = await renderTripsList();
   } else if (type === "orders") {
@@ -1052,6 +1607,18 @@ async function load() {
     content = await renderVouchersList();
   } else if (type === "expenses") {
     content = await renderExpensesList();
+  } else if (type === "incentiveDiffs") {
+    content = await renderIncentiveDiffs();
+  } else if (type === "damages") {
+    content = await renderDamagesList();
+  } else if (type === "audit") {
+    content = await renderAuditPrint();
+  } else if (type === "assignments") {
+    content = await renderAssignmentsList();
+  } else if (type === "incentive") {
+    content = await renderIncentiveList();
+  } else if (type === "received") {
+    content = await renderReceivedList();
   } else if (type === "oil" || type === "oilAll") {
     content = await renderOilList(type === "oilAll");
   } else if (type === "report") {
@@ -1077,13 +1644,15 @@ async function load() {
     const query = new URLSearchParams();
     if (from) query.set("from", from);
     if (to) query.set("to", to);
+    if (kind) query.set("kind", kind);
     const data = await api.get(`/api/customers/${encodeURIComponent(ref)}/statement?${query.toString()}`);
+    docType = data.kind === "accounting" ? "statementAccounting" : "statement";
     content = renderStatement(data);
   } else {
     throw new Error("نوع المستند غير معروف.");
   }
   root.innerHTML = content;
-  applyPrintConfig(type);
+  applyPrintConfig(type, docType);
   paginatePrint();
   document.title = printTitle;
   setStatus("المستند جاهز للطباعة.");
@@ -1099,6 +1668,10 @@ async function load() {
 
 document.getElementById("do-print")?.addEventListener("click", () => window.print());
 document.getElementById("do-close")?.addEventListener("click", () => window.close());
+pageFirstBtn?.addEventListener("click", () => showPreviewPage(1));
+pagePrevBtn?.addEventListener("click", () => showPreviewPage(previewPage - 1));
+pageNextBtn?.addEventListener("click", () => showPreviewPage(previewPage + 1));
+pageLastBtn?.addEventListener("click", () => showPreviewPage(previewTotal));
 
 load().catch((error) => {
   showError(error?.message || "تعذر تحميل بيانات المستند.");

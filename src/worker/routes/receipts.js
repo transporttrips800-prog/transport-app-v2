@@ -3,6 +3,8 @@ import { all, batch, bumpCounter, first, nextDocNo, nowIso, run } from "../lib/d
 import { requirePermission, requireUser } from "../lib/auth.js";
 import { audit } from "../lib/audit.js";
 import { dateStr, numberValue, str } from "../lib/validate.js";
+import { orderBy } from "../lib/sort.js";
+import { parseStatuses, statusLabel } from "../lib/status.js";
 
 async function orderTrips(env, orderNo) {
   const rows = await all(
@@ -93,7 +95,29 @@ async function refreshTripStatus(env, tripId) {
   const status = target > 0 && received + 0.009 >= target
     ? "تم التوريد"
     : received > 0 ? "توريد جزئي" : "بانتظار الاستلام";
-  await run(env, "UPDATE trips SET supply_status = ?, updated_at = ? WHERE id = ?", status, nowIso(), tripId);
+  const now = nowIso();
+  if (status === "تم التوريد") {
+    // Automatic completion when nothing remains due on the trip.
+    await run(
+      env,
+      `UPDATE trips SET supply_status = ?, updated_at = ?,
+          close_status = CASE WHEN COALESCE(close_status, '') = '' THEN 'مقفلة' ELSE close_status END,
+          close_date = CASE WHEN COALESCE(close_status, '') = '' THEN ? ELSE close_date END,
+          closed_by = CASE WHEN COALESCE(close_status, '') = '' THEN 'النظام' ELSE closed_by END
+        WHERE id = ?`,
+      status, now, now.slice(0, 10), tripId
+    );
+    return;
+  }
+  await run(
+    env,
+    `UPDATE trips SET supply_status = ?, updated_at = ?,
+        close_status = CASE WHEN closed_by = 'النظام' THEN '' ELSE close_status END,
+        close_date = CASE WHEN closed_by = 'النظام' THEN '' ELSE close_date END,
+        closed_by = CASE WHEN closed_by = 'النظام' THEN '' ELSE closed_by END
+      WHERE id = ?`,
+    status, now, tripId
+  );
 }
 
 async function refreshOrderStatus(env, orderNo) {
@@ -139,28 +163,37 @@ export default function receiptsRoutes(router) {
       where.push("r.date <= ?");
       params.push(to);
     }
-    const status = url.searchParams.get("status");
-    if (status === "partial") {
-      where.push("r.amount < COALESCE((SELECT SUM(ot.supplied_amount) FROM order_trips ot WHERE ot.order_no = r.order_no), 0)");
+    const statusKeys = parseStatuses(url);
+    const statuses = statusKeys.map(statusLabel);
+    if (statuses.length) {
+      where.push(`COALESCE(o.status, '') IN (${statuses.map(() => "?").join(", ")})`);
+      params.push(...statuses);
     }
     const whereSql = where.length ? `WHERE ${where.join(" AND ")}` : "";
+    const fromSql = "FROM receipts r LEFT JOIN orders o ON o.order_no = r.order_no";
     const limit = Math.min(500, Math.max(1, Number(url.searchParams.get("limit") || 100)));
     const offset = Math.max(0, Number(url.searchParams.get("offset") || 0));
-    const [items, count] = await Promise.all([
+    const sortOrder = orderBy(url.searchParams.get("sort"), ["r.date", "r.receipt_no"]);
+    const [items, count, totals] = await Promise.all([
       all(
         env,
-        `SELECT r.*,
+        `SELECT r.*, o.status AS order_status,
                 (SELECT COUNT(*) FROM receipt_trips rt WHERE rt.receipt_no = r.receipt_no) AS trips_count,
                 COALESCE((SELECT SUM(ot.supplied_amount) FROM order_trips ot WHERE ot.order_no = r.order_no), 0) AS supply_total,
                 COALESCE((SELECT SUM(rr.amount) FROM receipts rr WHERE rr.order_no = r.order_no), 0) AS order_received
-           FROM receipts r ${whereSql} ORDER BY r.date DESC, r.receipt_no DESC LIMIT ? OFFSET ?`,
+           ${fromSql} ${whereSql} ORDER BY ${sortOrder} LIMIT ? OFFSET ?`,
         ...params,
         limit,
         offset
       ),
-      first(env, `SELECT COUNT(*) AS count FROM receipts r ${whereSql}`, ...params),
+      first(env, `SELECT COUNT(*) AS count ${fromSql} ${whereSql}`, ...params),
+      first(env, `SELECT COALESCE(SUM(r.amount), 0) AS amount, COALESCE(SUM(r.office_fee), 0) AS office_fee ${fromSql} ${whereSql}`, ...params),
     ]);
-    return ok({ items, total: count?.count || 0 });
+    return ok({
+      items,
+      total: count?.count || 0,
+      summary: { amount: Number(totals?.amount || 0), office_fee: Number(totals?.office_fee || 0) },
+    });
   });
 
   router.get("/api/receipts/:no", async ({ request, env, params }) => {
@@ -170,7 +203,7 @@ export default function receiptsRoutes(router) {
 
   router.post("/api/receipts", async ({ request, env }) => {
     requireSameOrigin(request);
-    const { user } = await requirePermission(env, request, "receiptAdd");
+    const { user } = await requirePermission(env, request, "receiptReceive");
     const body = await readJson(request);
     const date = dateStr(body.date, "التاريخ");
     const orderNo = str(body.order_no, "رقم الإذن", { required: true, max: 50 });

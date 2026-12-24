@@ -1,6 +1,9 @@
 import { ok } from "../lib/http.js";
 import { all, first } from "../lib/db.js";
 import { requireUser } from "../lib/auth.js";
+import { tripSearchFilter } from "../lib/trip-search.js";
+import { orderBy } from "../lib/sort.js";
+import { parseStatuses } from "../lib/status.js";
 
 function range(url) {
   const from = url.searchParams.get("from") || "0000-01-01";
@@ -122,10 +125,9 @@ export default function reportsRoutes(router) {
     const params = [];
     const q = String(url.searchParams.get("q") || "").trim();
     if (q) {
-      where.push(`(CAST(t.trip_no AS TEXT) LIKE ? OR t.from_place LIKE ? OR t.to_place LIKE ?
-        OR d.name LIKE ? OR tr.plate LIKE ? OR c.name LIKE ?)`);
-      const like = `%${q}%`;
-      params.push(like, like, like, like, like, like);
+      const search = tripSearchFilter(q, "t");
+      where.push(search.sql);
+      params.push(...search.params);
     }
     if (url.searchParams.get("from")) {
       where.push("t.date >= ?");
@@ -160,7 +162,23 @@ export default function reportsRoutes(router) {
       where.push("t.approval_status = ?");
       params.push(approvalStatus);
     }
+    const receivingStatuses = parseStatuses(url);
+    if (receivingStatuses.length) {
+      const receivedSql = "COALESCE((SELECT SUM(rt.received_amount) FROM receipt_trips rt WHERE rt.trip_id = t.id), 0)";
+      const conditions = [];
+      if (receivingStatuses.includes("pending")) {
+        conditions.push(`(t.supply_amount > 0.009 AND ${receivedSql} <= 0.009)`);
+      }
+      if (receivingStatuses.includes("partial")) {
+        conditions.push(`(${receivedSql} > 0.009 AND ${receivedSql} + 0.009 < t.supply_amount)`);
+      }
+      if (receivingStatuses.includes("complete")) {
+        conditions.push(`(t.supply_amount > 0.009 AND ${receivedSql} + 0.009 >= t.supply_amount)`);
+      }
+      if (conditions.length) where.push(`(${conditions.join(" OR ")})`);
+    }
 
+    const sortOrder = orderBy(url.searchParams.get("sort"), ["t.date", "t.id"]);
     const rows = await all(
       env,
       `SELECT t.*, d.name AS driver_name, tr.plate AS truck_plate, c.name AS customer_name,
@@ -170,7 +188,7 @@ export default function reportsRoutes(router) {
          LEFT JOIN trucks tr ON tr.id = t.truck_id
          LEFT JOIN customers c ON c.id = t.customer_id
         WHERE ${where.join(" AND ")}
-        ORDER BY t.date, t.id`,
+        ORDER BY ${sortOrder}`,
       ...params
     ).catch(async (error) => {
       console.error("REPORT_QUERY_ERROR", error);
@@ -183,7 +201,7 @@ export default function reportsRoutes(router) {
            LEFT JOIN trucks tr ON tr.id = t.truck_id
            LEFT JOIN customers c ON c.id = t.customer_id
           WHERE ${where.join(" AND ")}
-          ORDER BY t.date, t.id`,
+          ORDER BY ${sortOrder}`,
         ...params
       );
     });

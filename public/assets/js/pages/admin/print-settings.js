@@ -1,5 +1,6 @@
 import { api } from "../../core/api.js";
 import { esc } from "../../core/format.js";
+import { printUrl } from "../../core/print.js";
 import { loadingBlock, setBusy, toast } from "../../core/ui.js";
 
 const DOCS = [
@@ -12,13 +13,23 @@ const DOCS = [
   ["oil", "سجل غيار الزيت", true],
   ["oilAll", "كشف حالة زيوت الشاحنات", true],
   ["expenses", "قائمة المصروفات", true],
+  ["incentiveDiffs", "فروق الحوافز والعمولات", true],
+  ["damages", "التلفيات وحصص السائق", true],
+  ["audit", "نتائج المطابقة والتدقيق", true],
   ["received", "كشف المستلم", false],
   ["incentive", "كشف الحوافز", true],
   ["statement", "كشف حساب عميل", true],
+  ["statementAccounting", "كشف الحساب المحاسبي", false],
   ["order", "إذن توريد (مستند)", false],
   ["receipt", "سند استلام (مستند)", false],
   ["voucher", "سند حافز (مستند)", false],
 ];
+
+const DEFAULT_COLUMNS = {
+  incentiveDiffs: ["date", "trip", "customer", "driver", "type", "amount", "status", "voucher", "settled", "notes"],
+  damages: ["claim", "date", "trip", "driver", "description", "total", "company", "driverShare", "paid", "remaining", "installments", "status"],
+  audit: ["severity", "family", "level", "ref", "date", "title", "customer", "expected", "actual", "difference"],
+};
 
 const COLUMN_LABELS = {
   no: "الرقم",
@@ -67,22 +78,49 @@ const COLUMN_LABELS = {
   credit: "دائن",
   remaining: "المتبقي",
   balance: "الرصيد",
-  incValue: "الحافز",
+  customer: "العميل",
+  commission: "عمولة المكتب",
+  agent: "الوسيط",
+  type: "نوع الفرق",
+  voucher: "سند الصرف",
+  settled: "سند التسوية",
+  claim: "المطالبة",
+  description: "الوصف",
+  company: "حصة الشركة",
+  driverShare: "حصة السائق",
+  paid: "المسدد",
+  installments: "الأقساط",
+  severity: "الخطورة",
+  family: "عائلة الفحص",
+  level: "المستوى",
+  title: "الملاحظة",
+  expected: "المتوقع",
+  actual: "الفعلي",
+  difference: "الفرق",
+  collected: "تحصيل العميل",
+  reimbursement: "حالة الاسترداد",
+  reimbursed: "المسترد",
+  received: "المستلم",
+  make: "الماركة",
+  mode: "نوع التوريد",
 };
 
 function docCard(key, label, withColumns, config) {
   const cfg = config || {};
-  const columns = cfg.columns?.main || {};
+  const configuredColumns = cfg.columns?.main && Object.keys(cfg.columns.main).length ? cfg.columns.main : null;
+  const columns = configuredColumns || Object.fromEntries((DEFAULT_COLUMNS[key] || []).map((col) => [col, true]));
+  const orientation = cfg.orientation === "landscape" ? "landscape" : "portrait";
+  const pageSize = cfg.pageSize || "A4";
   return `<div class="card print-config" data-doc="${esc(key)}">
     <div class="card-head"><h3 class="card-title">${esc(label)}</h3><span class="badge info">${esc(key)}</span></div>
     <div class="card-body">
       <div class="field-row-3">
         <div class="field"><label>الاتجاه</label><select data-p="orientation">
-          <option value="portrait" ${cfg.orientation === "portrait" ? "selected" : ""}>طولي</option>
-          <option value="landscape" ${cfg.orientation === "landscape" ? "selected" : ""}>عرضي</option>
+          <option value="portrait" ${orientation === "portrait" ? "selected" : ""}>طولي</option>
+          <option value="landscape" ${orientation === "landscape" ? "selected" : ""}>عرضي</option>
         </select></div>
         <div class="field"><label>حجم الورق</label><select data-p="pageSize">
-          ${["A4", "A3", "Letter"].map((s) => `<option value="${s}" ${cfg.pageSize === s ? "selected" : ""}>${s}</option>`).join("")}
+          ${["A4", "A3", "Letter"].map((s) => `<option value="${s}" ${pageSize === s ? "selected" : ""}>${s}</option>`).join("")}
         </select></div>
         <div class="field"><label>مقياس الصفحة %</label><input type="number" min="40" max="150" step="5" data-p="pageScale" value="${esc(cfg.pageScale ?? 100)}"></div>
       </div>
@@ -101,21 +139,61 @@ function docCard(key, label, withColumns, config) {
   </div>`;
 }
 
+async function loadPreviewRefs() {
+  const [customersRes, ordersRes, receiptsRes, vouchersRes] = await Promise.all([
+    api.get("/api/refs/customers").catch(() => ({})),
+    api.get("/api/orders?limit=1").catch(() => ({})),
+    api.get("/api/receipts?limit=1").catch(() => ({})),
+    api.get("/api/vouchers?limit=1").catch(() => ({})),
+  ]);
+  const customers = customersRes.customers || [];
+  const customer = customers.find((row) => String(row.name || "").includes("خارجي")) || customers[0];
+  return {
+    customer: customer ? String(customer.id) : "",
+    order: ordersRes.items?.[0]?.order_no || "",
+    receipt: receiptsRes.items?.[0]?.receipt_no || "",
+    voucher: vouchersRes.items?.[0]?.voucher_no || "",
+  };
+}
+
+function previewTarget(doc, refs) {
+  if (doc === "statement" || doc === "statementAccounting") {
+    if (!refs.customer) throw new Error("لا يوجد عميل متاح لمعاينة كشف الحساب. أضف عميلًا أولًا.");
+    return {
+      type: "statement",
+      ref: refs.customer,
+      extra: { kind: doc === "statementAccounting" ? "accounting" : "combined" },
+    };
+  }
+  if (doc === "order" || doc === "receipt" || doc === "voucher") {
+    const labels = { order: "إذن توريد", receipt: "سند استلام", voucher: "سند حوافز" };
+    if (!refs[doc]) throw new Error(`لا يوجد ${labels[doc]} متاح لمعاينة النموذج. أضف سجلًا أولًا.`);
+    return { type: doc, ref: String(refs[doc]), extra: {} };
+  }
+  return { type: doc, ref: "", extra: {} };
+}
+
 export async function renderPrintSettings() {
   const outlet = document.getElementById("page-outlet");
   outlet.innerHTML = loadingBlock();
-  const data = await api.get("/api/admin/settings");
+  const [data, previewRefs] = await Promise.all([
+    api.get("/api/admin/settings"),
+    loadPreviewRefs(),
+  ]);
   const settings = Object.fromEntries((data.settings || []).map((row) => [row.key, row.value]));
   let printConfig = {};
   try { printConfig = JSON.parse(settings["إعدادات_الطباعة"] || "{}"); } catch { printConfig = {}; }
   outlet.innerHTML = `<div class="page-head">
     <div><h3>إعدادات الطباعة</h3><p>اتجاه الورق والمقياس وحجم الخط والأعمدة لكل نموذج مطبوع.</p></div>
     <div class="pill-row">
+      <select id="preview-doc" aria-label="نموذج المعاينة" style="width:auto;min-width:190px;max-width:100%;padding:8px 10px;border-radius:9px;background:var(--panel)">
+        ${DOCS.map(([key, label]) => `<option value="${esc(key)}">${esc(label)}</option>`).join("")}
+      </select>
       <button class="btn btn-ghost btn-sm" type="button" id="preview-sample">معاينة نموذج</button>
       <button class="btn btn-primary" type="button" id="save-print-settings">حفظ إعدادات الطباعة</button>
     </div>
   </div>
-  <div class="alert info">اضغط «معاينة نموذج» لفتح قائمة الرحلات بالتنسيق الحالي. تُطبّق الإعدادات عند الطباعة وعند فتح المستند.</div>
+  <div class="alert info">اختر النموذج من القائمة ثم اضغط «معاينة نموذج» لفتحه بالتنسيق الحالي. تُطبّق الإعدادات عند الطباعة وعند فتح المستند.</div>
   <div class="grid-2">${DOCS.map(([key, label, withColumns]) => docCard(key, label, withColumns, printConfig[key])).join("")}</div>
   <div class="card"><div class="card-head"><h3 class="card-title">إعدادات التقارير التفصيلية</h3></div><div class="card-body">
     <div class="field-row-3">
@@ -168,7 +246,13 @@ export async function renderPrintSettings() {
     }
   });
   outlet.querySelector("#preview-sample").addEventListener("click", () => {
-    window.open("./print.html?type=trips&auto=0", "_blank");
+    const doc = outlet.querySelector("#preview-doc")?.value || "trips";
+    try {
+      const target = previewTarget(doc, previewRefs);
+      window.open(printUrl(target.type, target.ref, { ...target.extra, auto: "0" }), "_blank");
+    } catch (error) {
+      toast(error.message, "warning");
+    }
   });
 }
 

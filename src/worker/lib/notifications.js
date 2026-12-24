@@ -1,10 +1,11 @@
-import { all, first, setting } from "./db.js";
+import { all, first } from "./db.js";
+import { computeOilStatuses, oilAlertKind, oilTickerConfig, oilTickerVisible } from "./oil.js";
 
 const OFFICE_PERMISSIONS = new Set([
   "admin", "tripEdit", "tripDelete", "tripApprove", "orderView", "orderEdit",
-  "orderDelete", "receiptAdd", "receiptView", "receiptEdit", "allowView",
+  "orderDelete", "receiptReceive", "receiptView", "receiptEdit", "allowView",
   "allowEdit", "allowDelete", "allowPay", "expenseView", "expenseAdd",
-  "expenseUpdate", "expenseDelete", "reportView", "reportSettings",
+  "expenseUpdate", "expenseDelete", "reportView", "reportSettings", "messageSend",
 ]);
 
 function dayDiff(from, to = new Date().toISOString().slice(0, 10)) {
@@ -29,9 +30,11 @@ export async function buildNotifications(env, user, permissions = []) {
   const driverScope = user?.driver_id && !permissions.some((p) => OFFICE_PERMISSIONS.has(p) || p === "*")
     ? Number(user.driver_id)
     : null;
-  const supplyDays = Number(await setting(env, "تنبيه_تأخير_التوريد", "10")) || 10;
-  const incentiveDays = Number(await setting(env, "تنبيه_تأخير_البدل", "33")) || 33;
-  const oilEarly = Number(await setting(env, "تنبيه_مبكر", "500")) || 500;
+  const supplyDays = Number(await first(env, "SELECT value FROM settings WHERE key = 'تنبيه_تأخير_التوريد'"))?.value || 10;
+  const incentiveDays = Number(await first(env, "SELECT value FROM settings WHERE key = 'تنبيه_تأخير_البدل'"))?.value || 33;
+  const oilEarlyRaw = Number((await first(env, "SELECT value FROM settings WHERE key = 'تنبيه_مبكر'"))?.value || 500);
+  const oilEarly = Number.isFinite(oilEarlyRaw) ? oilEarlyRaw : 500;
+  const oilTicker = await oilTickerConfig(env);
 
   const tripWhere = ["COALESCE(t.trip_status, '') != 'ملغاة'"];
   const tripParams = [];
@@ -103,19 +106,22 @@ export async function buildNotifications(env, user, permissions = []) {
 
   const pendingOrders = await all(
     env,
-    `SELECT order_no, date, accountant, total, status
-       FROM orders WHERE status IN ('بانتظار الاستلام', 'استلام جزئي')
-      ORDER BY date, order_no`
+    `SELECT o.order_no, o.date, o.accountant, o.total, o.status,
+            COALESCE((SELECT SUM(r.amount) FROM receipts r WHERE r.order_no = o.order_no), 0) AS received
+       FROM orders o WHERE o.status IN ('بانتظار الاستلام', 'استلام جزئي')
+      ORDER BY o.date, o.order_no`
   );
   const orderItems = pendingOrders.map((o) => ({
     id: o.order_no,
     ref: o.order_no,
     date: o.date,
     title: `إذن توريد ${o.order_no}`,
-    detail: `${o.accountant || "بدون محاسب"} — ${o.status === "استلام جزئي" ? "استلام جزئي" : "بانتظار سند الاستلام"}`,
+    detail: `${o.accountant || "بدون محاسب"} — ${o.status === "استلام جزئي"
+      ? `استلم ${Number(o.received || 0).toLocaleString("en-US")} من ${Number(o.total || 0).toLocaleString("en-US")}`
+      : "بانتظار إنشاء سند الاستلام"}`,
     amount: Number(o.total || 0),
     days: dayDiff(o.date),
-    link: "#/receipts",
+    link: `#/receipts?tab=pending&order_no=${encodeURIComponent(o.order_no)}`,
   }));
 
   const vouchers = await all(
@@ -136,41 +142,39 @@ export async function buildNotifications(env, user, permissions = []) {
     link: "#/vouchers",
   }));
 
-  const oilRows = await all(
-    env,
-    `SELECT o.*, tr.plate AS truck_plate, tr.make, tr.model
-       FROM oil o LEFT JOIN trucks tr ON tr.id = o.plate
-      WHERE o.id IN (SELECT MAX(id) FROM oil GROUP BY plate)
-      ORDER BY o.next_reading`
-  );
-  const odometers = await all(env, "SELECT truck_id, MAX(reading) AS reading FROM odometer GROUP BY truck_id");
-  const odoMap = new Map(odometers.map((r) => [Number(r.truck_id), Number(r.reading || 0)]));
-  const oilItems = [];
-  for (const row of oilRows) {
-    const current = Math.max(Number(row.odometer_reading || 0), odoMap.get(Number(row.plate)) || 0);
-    const next = Number(row.next_reading || current + Number(row.interval || 0));
-    const remain = next - current;
-    if (remain <= oilEarly) {
-      oilItems.push({
-        id: row.id,
-        ref: row.truck_plate || row.plate,
-        date: row.date,
-        title: `غيار زيت — ${row.truck_plate || row.plate}`,
-        detail: remain <= 0 ? `تجاوز الموعد بـ ${Math.abs(remain).toLocaleString("en-US")} كم` : `متبقي ${remain.toLocaleString("en-US")} كم`,
-        amount: Number(row.cost || 0),
-        days: dayDiff(row.date),
-        link: "#/oil",
-      });
-    }
-  }
+  const oil = await computeOilStatuses(env);
+  const oilItems = oil.rows
+    .filter((row) => row.status !== "سليم")
+    .map((row) => ({
+      id: row.truck_id,
+      ref: row.plate,
+      date: row.last_date,
+      title: `زيت الشاحنة ${row.plate}`,
+      detail: row.status === "لا يوجد سجل"
+        ? "لا يوجد سجل غيار زيت لهذه الشاحنة"
+        : row.remain <= 0
+          ? `متأخر — تجاوز الموعد بـ ${Math.abs(row.remain).toLocaleString("en-US")} كم`
+          : `قريب من الموعد — متبقٍ ${row.remain.toLocaleString("en-US")} كم`,
+      amount: Number(row.cost || 0),
+      days: row.last_date ? dayDiff(row.last_date) : 0,
+      link: "#/oil",
+      status: row.status,
+      alert_kind: row.alert_kind || oilAlertKind(row.status),
+      remain: row.remain,
+    }));
+  const oilCounts = {
+    overdue: oilItems.filter((item) => item.alert_kind === "overdue").length,
+    approaching: oilItems.filter((item) => item.alert_kind === "approaching").length,
+    no_record: oilItems.filter((item) => item.alert_kind === "no_record").length,
+  };
 
   const groups = [
     group("pending_approval", "رحلات بانتظار الاعتماد", "warning", pendingApproval),
     group("overdue_supply", "توريد متأخر", "danger", overdueSupply, `تجاوز ${supplyDays} يومًا`),
     group("overdue_incentive", "حوافز متأخرة", "danger", overdueIncentive, `تجاوز ${incentiveDays} يومًا`),
-    group("pending_orders", "أذون بانتظار الاستلام", "warning", orderItems),
+    group("pending_orders", "أذون بانتظار الاستلام", "warning", orderItems, "أنشئ سند استلام واستلم المبلغ الفعلي"),
     group("pending_vouchers", "سندات حوافز بانتظار الصرف", "warning", voucherItems),
-    group("oil_due", "غيارات زيت مستحقة", "danger", oilItems, `حد التنبيه ${oilEarly} كم`),
+    group("oil_due", "تنبيهات غيارات الزيت", "danger", oilItems, `حد التنبيه ${oilEarly} كم`),
   ];
   const counts = Object.fromEntries(groups.map((g) => [g.key, g.count]));
   return {
@@ -178,6 +182,15 @@ export async function buildNotifications(env, user, permissions = []) {
     total: groups.reduce((sum, g) => sum + g.count, 0),
     counts,
     groups,
-    thresholds: { supply_days: supplyDays, incentive_days: incentiveDays, oil_early: oilEarly },
+    oil_alerts: { early: oilTicker.early, counts: oilCounts, items: oilItems },
+    oil_ticker: {
+      enabled: oilTicker.enabled,
+      types: oilTicker.types,
+      speed: oilTicker.speed,
+      scope: oilTicker.scope,
+      early: oilTicker.early,
+      visible: oilTickerVisible(oilTicker, user, permissions),
+    },
+    thresholds: { supply_days: supplyDays, incentive_days: incentiveDays, oil_early: oilTicker.early },
   };
 }

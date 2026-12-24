@@ -34,7 +34,10 @@ async function loadTemplates() {
 
 export async function openWhatsApp({ type, ref, phone = "", extra = {}, title = "" } = {}) {
   const employeePortal = document.body.dataset.app !== "admin";
-  if (employeePortal) {
+  // Statements are addressed to the customer, so always show the composer and
+  // let the employee enter the destination number instead of using their own.
+  const directEmployeeSend = employeePortal && type !== "statement";
+  if (directEmployeeSend) {
     const employeePhone = normalizePhone(phone || state.user?.phone || "");
     if (!employeePhone) {
       toast("رقم جوالك غير مسجل. راجع الإدارة لتحديث بيانات الحساب.", "warning", 5200);

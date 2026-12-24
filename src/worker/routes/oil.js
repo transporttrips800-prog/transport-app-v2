@@ -3,64 +3,14 @@ import { all, first, nextId, nowIso, run } from "../lib/db.js";
 import { requirePermission, requireUser } from "../lib/auth.js";
 import { audit } from "../lib/audit.js";
 import { dateStr, integerValue, numberValue, str } from "../lib/validate.js";
-
-function statusFor(remain, early) {
-  if (remain <= 0) return "متأخر";
-  if (remain <= early) return "تنبيه";
-  return "سليم";
-}
-
-async function oilStatus(env) {
-  const early = Number((await first(env, "SELECT value FROM settings WHERE key = 'تنبيه_مبكر'"))?.value || 500);
-  const latest = await all(
-    env,
-    `SELECT o.*, tr.plate AS truck_plate, tr.make, tr.model
-       FROM oil o LEFT JOIN trucks tr ON tr.id = o.plate
-      WHERE o.id IN (SELECT MAX(id) FROM oil GROUP BY plate)
-      ORDER BY tr.plate`
-  );
-  const odometers = await all(env, "SELECT truck_id, MAX(reading) AS reading FROM odometer GROUP BY truck_id");
-  const odoMap = new Map(odometers.map((row) => [Number(row.truck_id), Number(row.reading || 0)]));
-  const trips = await all(
-    env,
-    `SELECT truck_id, MAX(date) AS last_trip FROM trips WHERE truck_id IS NOT NULL GROUP BY truck_id`
-  );
-  const tripMap = new Map(trips.map((row) => [Number(row.truck_id), row.last_trip]));
-  const trucks = await all(env, "SELECT * FROM trucks ORDER BY plate");
-  return trucks.map((truck) => {
-    const row = latest.find((item) => Number(item.plate) === Number(truck.id));
-    const current = Math.max(
-      Number(row?.odometer_reading || 0),
-      odoMap.get(Number(truck.id)) || 0
-    );
-    const interval = Number(row?.interval || 10000);
-    const next = Number(row?.next_reading || (current ? current + interval : 0));
-    const remain = next ? next - current : 0;
-    return {
-      truck_id: truck.id,
-      plate: truck.plate,
-      make: truck.make || "",
-      model: truck.model || "",
-      last_date: row?.date || "",
-      last_reading: Number(row?.odometer_reading || 0),
-      current_reading: current,
-      interval,
-      next_reading: next,
-      remain,
-      status: row ? statusFor(remain, early) : "لا يوجد سجل",
-      last_trip: tripMap.get(Number(truck.id)) || "",
-      oil_id: row?.id || null,
-      oil_type: row?.oil_type || "",
-      workshop: row?.workshop || "",
-      cost: Number(row?.cost || 0),
-    };
-  });
-}
+import { orderBy } from "../lib/sort.js";
+import { computeOilStatuses } from "../lib/oil.js";
 
 export default function oilRoutes(router) {
   router.get("/api/oil/status", async ({ request, env }) => {
     await requireUser(env, request);
-    return ok({ items: await oilStatus(env) });
+    const data = await computeOilStatuses(env);
+    return ok({ items: data.rows, early: data.early });
   });
 
   router.get("/api/oil", async ({ request, env, url }) => {
@@ -90,13 +40,14 @@ export default function oilRoutes(router) {
     }
     const whereSql = where.length ? `WHERE ${where.join(" AND ")}` : "";
     const limit = Math.min(500, Math.max(1, Number(url.searchParams.get("limit") || 200)));
+    const sortOrder = orderBy(url.searchParams.get("sort"), ["o.date", "o.id"]);
     const [items, total] = await Promise.all([
       all(
         env,
         `SELECT o.*, tr.plate AS truck_plate, tr.make, tr.model
            FROM oil o LEFT JOIN trucks tr ON tr.id = o.plate
            ${whereSql}
-          ORDER BY o.date DESC, o.id DESC LIMIT ?`,
+          ORDER BY ${sortOrder} LIMIT ?`,
         ...params,
         limit
       ),
@@ -111,7 +62,7 @@ export default function oilRoutes(router) {
       items,
       total: total?.count || 0,
       summary: { cost: summary?.cost || 0, count: summary?.count || 0 },
-      statuses: await oilStatus(env),
+      statuses: (await computeOilStatuses(env)).rows,
     });
   });
 

@@ -1,7 +1,7 @@
 import { ok } from "../lib/http.js";
 import { all } from "../lib/db.js";
 import { requireUser } from "../lib/auth.js";
-import { buildStatement } from "../lib/statements.js";
+import { buildStatement, buildStatementKind } from "../lib/statements.js";
 
 export default function customersRoutes(router) {
   router.get("/api/customers", async ({ request, env }) => {
@@ -21,6 +21,17 @@ export default function customersRoutes(router) {
 
   router.get("/api/customers/:id/statement", async ({ request, env, params, url }) => {
     await requireUser(env, request);
+    const kind = String(url.searchParams.get("kind") || "").trim();
+    if (kind && kind !== "combined") {
+      const statement = await buildStatementKind(
+        env,
+        params.id,
+        kind,
+        url.searchParams.get("from") || "",
+        url.searchParams.get("to") || ""
+      );
+      return ok(statement);
+    }
     const statement = await buildStatement(
       env,
       params.id,

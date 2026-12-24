@@ -9,6 +9,11 @@ Thumbs.db
 data/*
 !data/.gitkeep
 db/seed.sql
+db/production/*.sql
+backups/
+docs/reconciliation_*.xlsx
+docs/reconciliation_*.csv
+docs/verification/
 
 # Local build output
 dist/
