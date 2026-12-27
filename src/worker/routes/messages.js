@@ -43,9 +43,7 @@ async function loadVisibleUsers(env, actor) {
     if (!actorIsProgrammer && Number(user.is_programmer || 0) === 1) continue;
     const rawPerms = String(levelMap.get(String(user.role || "")) || "")
       .split(",").map((x) => x.trim()).filter(Boolean);
-    const perms = rawPerms.includes("receiptAdd") && !rawPerms.includes("receiptReceive")
-      ? [...rawPerms, "receiptReceive"]
-      : rawPerms;
+    const perms = [...new Set(rawPerms.map((perm) => (perm === "receiptAdd" ? "receiptReceive" : perm)))];
     result.push({
       id: Number(user.id),
       login: user.login || "",

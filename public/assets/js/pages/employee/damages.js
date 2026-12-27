@@ -1,9 +1,9 @@
 import { api } from "../../core/api.js";
 import { badge, date, esc, money, number, statusClass, today } from "../../core/format.js";
-import { ListPage } from "../../core/list-page.js?v=20261224a";
+import { ListPage } from "../../core/list-page.js?v=20261227a";
 import { openPrint } from "../../core/print.js";
 import { hasPerm, loadRefs, state } from "../../core/state.js";
-import { initTripPicker, tripPickerHtml } from "../../core/trip-picker.js?v=20261224a";
+import { initTripPicker, tripPickerHtml } from "../../core/trip-picker.js?v=20261227a";
 import { field, formToObject, loadingBlock, openModal, setBusy, toast } from "../../core/ui.js";
 
 const STATUSES = ["بانتظار الاعتماد", "معتمد", "مغلق"];

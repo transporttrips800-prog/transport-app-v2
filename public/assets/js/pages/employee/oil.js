@@ -1,7 +1,7 @@
 import { api } from "../../core/api.js";
 import { badge, date, esc, money, number, today } from "../../core/format.js";
 import { openPrint } from "../../core/print.js";
-import { ListPage, downloadCsv } from "../../core/list-page.js?v=20261224a";
+import { ListPage, downloadCsv } from "../../core/list-page.js?v=20261227a";
 import { hasPerm, loadRefs, state } from "../../core/state.js";
 import { confirmDialog, field, formToObject, loadingBlock, openModal, setBusy, toast } from "../../core/ui.js";
 

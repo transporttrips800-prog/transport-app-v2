@@ -84,9 +84,14 @@ export function oilTickerVisible(config, user, permissions = []) {
   if (config.scope === "all") return true;
   const perms = new Set(permissions || []);
   const role = String(user?.role || "").toLowerCase();
-  const isAdmin = perms.has("*") || perms.has("admin") || perms.has("adminPanel");
+  const isDriver = Number(user?.driver_id || 0) > 0
+    || role.includes("سائق")
+    || role.includes("driver");
   if (config.scope === "management") {
-    return isAdmin
+    if (isDriver) return false;
+    return perms.has("*")
+      || perms.has("admin")
+      || perms.has("adminPanel")
       || perms.has("tripApprove")
       || perms.has("tripClose")
       || perms.has("reportSettings")
@@ -95,10 +100,9 @@ export function oilTickerVisible(config, user, permissions = []) {
       || role.includes("محاسب");
   }
   if (config.scope === "office") {
-    if (Number(user?.driver_id || 0) > 0) {
-      return [...perms].some((perm) => OFFICE_SCOPE_PERMISSIONS.has(perm));
-    }
-    return true;
+    if (isDriver) return false;
+    return [...perms].some((perm) => OFFICE_SCOPE_PERMISSIONS.has(perm))
+      || perms.has("*");
   }
   return true;
 }

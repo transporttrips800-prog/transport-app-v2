@@ -910,7 +910,7 @@ async function renderExpensesList() {
     { key: "collected", label: "تحصيل العميل" },
     { key: "reimbursement", label: "حالة الاسترداد" },
     { key: "reimbursed", label: "المسترد", class: "num" },
-    { key: "affects", label: "يؤثر على الحافز" },
+    { key: "affects", label: "مصروف تشغيلي" },
     { key: "ref", label: "المرجع" },
     { key: "notes", label: "ملاحظات" },
   ];
@@ -944,7 +944,7 @@ async function renderExpensesList() {
       { label: "محصل من العميل", value: amount(summary.collected) },
       { label: "غير محصل", value: amount(summary.uncollected) },
       { label: "المسترد", value: amount(summary.reimbursed) },
-      { label: "يؤثر على الحافز", value: amount(summary.incentive_effect), grand: true },
+      { label: "مصروفات تشغيلية (لا تخصم من الحافز)", value: amount(summary.incentive_effect), grand: true },
     ],
     tafqit: summary.total,
     tafqitLabel: "إجمالي المصروفات",

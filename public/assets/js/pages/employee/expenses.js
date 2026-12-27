@@ -1,9 +1,9 @@
 import { api } from "../../core/api.js";
 import { date, esc, money, number, today } from "../../core/format.js";
 import { openPrint } from "../../core/print.js";
-import { ListPage, downloadCsv } from "../../core/list-page.js?v=20261224a";
+import { ListPage, downloadCsv } from "../../core/list-page.js?v=20261227a";
 import { hasPerm, loadRefs, state } from "../../core/state.js";
-import { initTripPicker, tripPickerHtml } from "../../core/trip-picker.js?v=20261224a";
+import { initTripPicker, tripPickerHtml } from "../../core/trip-picker.js?v=20261227a";
 import { confirmDialog, field, formToObject, loadingBlock, openModal, setBusy, toast } from "../../core/ui.js";
 
 let expensesPage = null;
@@ -55,7 +55,7 @@ function openExpenseForm(item = null) {
       <div class="field"><label>الخصائص</label>
         <label style="display:flex;align-items:center;gap:8px;margin-bottom:8px"><input type="checkbox" name="deduct_from_customer" ${current.deduct_from_customer ? "checked" : ""} style="width:auto"> يخصم من العميل</label>
         <label style="display:flex;align-items:center;gap:8px;margin-bottom:8px"><input type="checkbox" name="customer_collected" ${current.customer_collected ? "checked" : ""} style="width:auto"> تم تحصيله من العميل</label>
-        <label style="display:flex;align-items:center;gap:8px"><input type="checkbox" name="affects_incentive" ${current.affects_incentive ? "checked" : ""} style="width:auto"> يؤثر على الحافز</label>
+        <label style="display:flex;align-items:center;gap:8px"><input type="checkbox" name="affects_incentive" ${current.affects_incentive ? "checked" : ""} style="width:auto"> ضمن المصروفات التشغيلية (لا يخصم من الحافز)</label>
       </div>
     </div>
     <div class="field-row-3">
@@ -133,7 +133,7 @@ function expenseCell(item, column) {
     case "flags":
       return `<div class="pill-row">
         ${item.deduct_from_customer ? `<span class="badge warning">يخصم من العميل</span>` : ""}
-        ${item.affects_incentive ? `<span class="badge info">يؤثر على الحافز</span>` : ""}
+        ${item.affects_incentive ? `<span class="badge info">مصروف تشغيلي</span>` : ""}
         ${!item.deduct_from_customer && !item.affects_incentive ? `<span class="muted">—</span>` : ""}
       </div>`;
     case "notes":
@@ -181,7 +181,7 @@ function expenseDetail(item) {
     <div class="detail-kv"><span>طريقة الدفع</span><strong>${esc(item.payment_method || "—")}</strong></div>
     <div class="detail-kv"><span>المرجع</span><strong>${esc(item.reference || "—")}</strong></div>
     <div class="detail-kv"><span>التحمل</span><strong>${esc(item.borne_by || "—")}</strong></div>
-    <div class="detail-kv"><span>خصائص</span><strong>${item.deduct_from_customer ? "يخصم من العميل" : "—"}${item.affects_incentive ? " · يؤثر على الحافز" : ""}</strong></div>
+    <div class="detail-kv"><span>خصائص</span><strong>${item.deduct_from_customer ? "يخصم من العميل" : "—"}${item.affects_incentive ? " · مصروف تشغيلي" : ""}</strong></div>
     <div class="detail-kv"><span>تحصيل العميل</span><strong>${item.deduct_from_customer ? (item.customer_collected ? "محصل" : "غير محصل") : "—"}</strong></div>
     <div class="detail-kv"><span>حالة الاسترداد</span><strong>${esc(item.reimbursement_status || "—")}</strong></div>
     <div class="detail-kv"><span>المبلغ المسترد</span><strong>${money(item.reimbursed_amount)}</strong></div>
@@ -208,7 +208,7 @@ async function exportExpenses(page) {
   try {
     const data = await api.get(`/api/expenses?${params.toString()}`);
     downloadCsv(`expenses-${today()}.csv`, [
-      ["التاريخ", "الفئة", "المبلغ", "النطاق", "الرحلة", "السائق", "الشاحنة", "طريقة الدفع", "يخصم من العميل", "تحصيل العميل", "حالة الاسترداد", "المسترد", "يؤثر على الحافز", "ملاحظات"],
+      ["التاريخ", "الفئة", "المبلغ", "النطاق", "الرحلة", "السائق", "الشاحنة", "طريقة الدفع", "يخصم من العميل", "تحصيل العميل", "حالة الاسترداد", "المسترد", "مصروف تشغيلي", "ملاحظات"],
       ...(data.items || []).map((item) => [
         item.date, item.category, item.amount, item.scope, item.trip_no, item.driver_name,
         item.truck_plate, item.payment_method, item.deduct_from_customer ? "نعم" : "لا",
@@ -237,7 +237,7 @@ export async function renderExpenses() {
     storageKey: "transport-expenses",
     sortable: true,
     title: "المصروفات",
-    subtitle: "تسجيل مصروفات الرحلات والشاحنات والسائقين وربطها بالحوافز والعملاء.",
+    subtitle: "تسجيل المصروفات التشغيلية للرحلات والشاحنات والسائقين وربطها بالعملاء. المصروفات التشغيلية لا تُخصم من أساس الحافز.",
     addButton: hasPerm("expenseAdd") ? `<button class="btn btn-primary" type="button" data-list-add>+ مصروف جديد</button>` : "",
     toolbarExtra: `<button class="btn btn-ghost" type="button" data-print-list>طباعة القائمة</button>
       <button class="btn btn-ghost" type="button" data-export>CSV</button>`,
@@ -269,7 +269,7 @@ export async function renderExpenses() {
       <span class="status-chip">محصل <b>${money(summary?.collected || 0)}</b></span>
       <span class="status-chip">غير محصل <b>${money(summary?.uncollected || 0)}</b></span>
       <span class="status-chip">المسترد <b>${money(summary?.reimbursed || 0)}</b></span>
-      <span class="status-chip">يؤثر على الحافز <b>${money(summary?.incentive_effect || 0)}</b></span>`,
+      <span class="status-chip">مصروفات تشغيلية <b>${money(summary?.incentive_effect || 0)}</b></span>`,
     columns,
     rowId: (item) => item.id,
     cell: expenseCell,

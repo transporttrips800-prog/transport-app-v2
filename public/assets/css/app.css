@@ -484,6 +484,7 @@ body.sidebar-collapsed .sidebar { transform: translateX(105%); opacity: 0; point
    List workspace (trips, and reusable for other operational lists)
    ========================================================================== */
 .list-page { display: grid; gap: 12px; }
+.list-page > * { min-width: 0; }
 .list-head { display: flex; align-items: flex-end; justify-content: space-between; gap: 14px; flex-wrap: wrap; }
 .list-title h2 { margin: 0; font-size: 1.35rem; letter-spacing: -.01em; }
 .list-title p { margin: 4px 0 0; color: var(--muted); font-size: .82rem; }
@@ -824,7 +825,7 @@ body.drawer-open { overflow: hidden; }
 /* Other operational tables keep wide data readable by containing it inside
    their own card on narrow screens; the page itself never scrolls sideways. */
 @media (max-width: 900px) {
-  .table-wrap { overflow-x: auto; }
+  .table-wrap { overflow-x: auto; max-width: 100%; }
 }
 @media (max-width: 760px) {
   .hide-sm { display: none !important; }
@@ -1067,11 +1068,12 @@ tr.detail-row[hidden] { display: none; }
 }
 
 /* Compact oil alert summary + filter */
-.oil-overview { display: grid; gap: 8px; min-width: 0; }
+.oil-overview { display: grid; grid-template-columns: minmax(0, 1fr); gap: 8px; min-width: 0; }
+.oil-overview > * { min-width: 0; }
 .oil-alert-strip {
   display: flex; align-items: center; gap: 5px; flex-wrap: nowrap; overflow-x: auto;
   padding: 6px 9px; border: 1px solid var(--line); border-radius: 11px;
-  background: var(--panel); min-height: 38px; scrollbar-width: thin;
+  background: var(--panel); min-height: 38px; max-width: 100%; min-width: 0; scrollbar-width: thin;
 }
 .oil-alert-strip-label { font-size: .74rem; font-weight: 800; color: var(--muted); white-space: nowrap; margin-inline-end: 2px; }
 .oil-filter-chip {

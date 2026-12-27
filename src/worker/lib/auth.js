@@ -4,6 +4,8 @@ import { PROGRAMMER_ONLY_PERMISSIONS } from "./permissions.js";
 
 const SESSION_DAYS = 7;
 const COOKIE = "sid";
+// Cloudflare Workers rejects PBKDF2 iteration counts above 100000.
+const PBKDF2_ITERATIONS = 100000;
 
 export function bytesToHex(bytes) {
   return Array.from(bytes, (b) => b.toString(16).padStart(2, "0")).join("");
@@ -34,7 +36,7 @@ export async function hashPassword(password, salt, algo = "sha256") {
       {
         name: "PBKDF2",
         salt: new TextEncoder().encode(String(salt)),
-        iterations: 120000,
+        iterations: PBKDF2_ITERATIONS,
         hash: "SHA-256",
       },
       key,
@@ -135,11 +137,9 @@ export async function permissionsFor(env, user) {
     .filter((x) => x && x !== "*");
   // Legacy: receiptAdd was replaced by the independent receiptReceive
   // permission. Existing accountant/manager levels keep receive access until
-  // the level is next saved.
-  const out = raw.includes("receiptAdd") && !raw.includes("receiptReceive")
-    ? [...raw, "receiptReceive"]
-    : raw;
-  return [...new Set(out)];
+  // the level is next saved, and the legacy key is never returned.
+  const mapped = raw.map((item) => (item === "receiptAdd" ? "receiptReceive" : item));
+  return [...new Set(mapped)];
 }
 
 export function can(permissions, permission) {

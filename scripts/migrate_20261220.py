@@ -24,7 +24,8 @@ PROGRAMMER_PASSWORD = "Farid@1982"
 
 
 def hash_password(password, salt):
-    digest = hashlib.pbkdf2_hmac("sha256", password.encode("utf-8"), salt.encode("utf-8"), 120000, dklen=32)
+    # Cloudflare Workers supports PBKDF2 up to 100000 iterations.
+    digest = hashlib.pbkdf2_hmac("sha256", password.encode("utf-8"), salt.encode("utf-8"), 100000, dklen=32)
     return digest.hex()
 
 

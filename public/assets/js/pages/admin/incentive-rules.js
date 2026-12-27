@@ -1,6 +1,6 @@
 import { api } from "../../core/api.js";
 import { date, esc, money, number } from "../../core/format.js";
-import { ListPage } from "../../core/list-page.js?v=20261224a";
+import { ListPage } from "../../core/list-page.js?v=20261227a";
 import { confirmDialog, field, formToObject, loadingBlock, openModal, setBusy, toast } from "../../core/ui.js";
 
 let data = null;

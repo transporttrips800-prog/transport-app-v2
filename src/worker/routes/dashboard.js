@@ -14,7 +14,7 @@ export default function dashboardRoutes(router) {
     const can = (permission) => permissions.includes("*") || permissions.includes("admin") || permissions.includes(permission);
     const canTrips = can("tripView") || can("tripAdd") || can("tripEdit") || can("tripApprove") || can("tripDelete");
     const canOrders = can("orderView") || can("orderAdd") || can("orderEdit");
-    const canReceipts = can("receiptView") || can("receiptAdd") || can("receiptEdit");
+    const canReceipts = can("receiptView") || can("receiptReceive") || can("receiptEdit");
     const canVouchers = can("allowView") || can("allowAdd") || can("allowEdit") || can("allowPay");
     const canReports = can("reportView");
     const canOil = can("oilView") || can("oilAdd") || can("oilEdit");

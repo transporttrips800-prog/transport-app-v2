@@ -1,10 +1,10 @@
 import { api } from "../../core/api.js";
 import { badge, date, esc, money, number, today } from "../../core/format.js";
 import { openPrint } from "../../core/print.js";
-import { downloadCsv, filterChipsHtml, openFilterDrawer } from "../../core/list-page.js?v=20261224a";
+import { downloadCsv, filterChipsHtml, openFilterDrawer } from "../../core/list-page.js?v=20261227a";
 import { hasPerm, loadRefs } from "../../core/state.js";
 import { confirmDialog, field, formToObject, loadingBlock, openModal, setBusy, toast } from "../../core/ui.js";
-import { openWhatsApp } from "../../core/wa.js?v=20261224a";
+import { openWhatsApp } from "../../core/wa.js?v=20261227a";
 
 let receiptsPage = null;
 

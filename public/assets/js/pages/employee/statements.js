@@ -1,10 +1,10 @@
 import { api } from "../../core/api.js";
 import { date, esc, money, number } from "../../core/format.js";
-import { filterChipsHtml, openFilterDrawer } from "../../core/list-page.js?v=20261224a";
+import { filterChipsHtml, openFilterDrawer } from "../../core/list-page.js?v=20261227a";
 import { openPrint } from "../../core/print.js";
 import { state, loadRefs } from "../../core/state.js";
 import { emptyState, field, formToObject, loadingBlock, toast } from "../../core/ui.js";
-import { openWhatsApp } from "../../core/wa.js?v=20261224a";
+import { openWhatsApp } from "../../core/wa.js?v=20261227a";
 
 const CUSTOMER_ICON = `<svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><circle cx="12" cy="8" r="3.5"/><path d="M5 20c1.2-3.5 3.8-5.2 7-5.2s5.8 1.7 7 5.2"/></svg>`;
 const FILTER_ICON = `<svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><path d="M4 6h16M7 12h10M10 18h4"/></svg>`;
@@ -70,7 +70,7 @@ function receiptRows(receipts) {
   </tr>`).join("");
 }
 
-function renderAccounting(data) {
+function renderAccounting(data, title = "كشف الحساب المحاسبي") {
   const customer = data.customer || {};
   const rows = data.rows || [];
   const totals = data.totals || {};
@@ -89,7 +89,7 @@ function renderAccounting(data) {
   document.getElementById("statement-content").innerHTML = `
     <div class="statement-banner ${balance > 0 ? "due" : "clear"}">
       <div class="statement-identity">
-        <span class="eyebrow">كشف حساب محاسبي</span>
+        <span class="eyebrow">${esc(title)}</span>
         <h3>${esc(customer.name || "—")}</h3>
         <p>${customer.phone ? `${esc(customer.phone)} · ` : ""}${esc(period)}</p>
       </div>
@@ -130,6 +130,10 @@ const KIND_TITLES = {
 function renderStatement(data) {
   if (data.kind === "accounting") {
     renderAccounting(data);
+    return;
+  }
+  if (!data.kind || data.kind === "combined") {
+    renderAccounting(data, "كشف الحساب الموحّد");
     return;
   }
   const s = data.summary || {};

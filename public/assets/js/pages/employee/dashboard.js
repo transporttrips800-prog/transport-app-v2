@@ -22,7 +22,7 @@ function quickActions() {
   const actions = [];
   if (hasPerm("tripAdd")) actions.push({ href: "#/trips", label: "إضافة رحلة", icon: "🚚" });
   if (hasPerm("orderAdd")) actions.push({ href: "#/orders", label: "إذن توريد", icon: "📋" });
-  if (hasPerm("receiptAdd")) actions.push({ href: "#/receipts", label: "سند استلام", icon: "🧾" });
+  if (hasPerm("receiptReceive")) actions.push({ href: "#/receipts", label: "سند استلام", icon: "🧾" });
   if (hasPerm("allowAdd")) actions.push({ href: "#/vouchers", label: "سند حافز", icon: "💸" });
   if (hasPerm("expenseAdd")) actions.push({ href: "#/expenses", label: "مصروف", icon: "🧮" });
   if (hasPerm("oilAdd")) actions.push({ href: "#/oil", label: "غيار زيت", icon: "🛠️" });

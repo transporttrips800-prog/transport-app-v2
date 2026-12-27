@@ -71,7 +71,7 @@ const COLUMN_LABELS = {
   scope: "النطاق",
   trip: "الرحلة",
   deduct: "يخصم من العميل",
-  affects: "يؤثر على الحافز",
+  affects: "مصروف تشغيلي",
   ref: "المرجع",
   desc: "البيان",
   debit: "مدين",

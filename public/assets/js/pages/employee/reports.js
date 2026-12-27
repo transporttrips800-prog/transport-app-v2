@@ -1,5 +1,5 @@
 import { esc, number } from "../../core/format.js";
-import { filterChipsHtml, openFilterDrawer } from "../../core/list-page.js?v=20261224a";
+import { filterChipsHtml, openFilterDrawer } from "../../core/list-page.js?v=20261227a";
 import { openPrint } from "../../core/print.js";
 import { hasPerm, loadRefs, state } from "../../core/state.js";
 import { debounce, field, formToObject, loadingBlock, toast } from "../../core/ui.js";

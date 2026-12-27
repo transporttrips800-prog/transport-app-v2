@@ -13,7 +13,7 @@ import {
   setBusy,
   toast,
 } from "../../core/ui.js";
-import { openWhatsApp } from "../../core/wa.js?v=20261224a";
+import { openWhatsApp } from "../../core/wa.js?v=20261227a";
 
 /* --------------------------------------------------------------------------
    Constants and state

@@ -12,7 +12,7 @@
     {
       "binding": "DB",
       "database_name": "transport-db",
-      "database_id": "REPLACE_WITH_D1_DATABASE_ID"
+      "database_id": "df497da8-c94e-4218-818c-8ebef64f5235"
     }
   ],
   "observability": {
